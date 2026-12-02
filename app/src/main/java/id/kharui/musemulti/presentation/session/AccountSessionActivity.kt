@@ -53,7 +53,7 @@ import id.kharui.musemulti.presentation.session.download.SessionDownloads
  */
 abstract class AccountSessionActivity : ComponentActivity() {
 
-    /** Nomor slot 1..10, ditentukan subclass. */
+    /** Nomor slot 1..50, ditentukan subclass. */
     protected abstract val slot: Int
 
     private var webView: WebView? = null
