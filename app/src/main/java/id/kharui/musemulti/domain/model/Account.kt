@@ -20,11 +20,11 @@ data class Account(
     }
 }
 
-/** Batasan slot: aplikasi mendukung tepat 10 akun (slot 1..10). */
+/** Batasan slot: aplikasi mendukung hingga 50 akun (slot 1..50). */
 object SlotConstraints {
     const val FIRST = 1
-    const val LAST = 10
-    const val MAX_ACCOUNTS = 10
+    const val LAST = 50
+    const val MAX_ACCOUNTS = 50
 
     fun isValid(slot: Int): Boolean = slot in FIRST..LAST
 
