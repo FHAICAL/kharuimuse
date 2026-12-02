@@ -1,6 +1,6 @@
 # KharuiMuse — Rebuild Kotlin + Jetpack Compose
 
-Pengelola multi-akun Muse untuk Android: maksimal 10 akun, masing-masing
+Pengelola multi-akun Muse untuk Android: maksimal 50 akun, masing-masing
 terisolasi di proses Android dan data directory WebView-nya sendiri, sehingga
 cookie/sesi antar-akun tidak pernah saling tertukar.
 
@@ -29,7 +29,7 @@ Clean Architecture + MVVM. Semua kode ditulis ulang; yang dipertahankan adalah
 - Tema brand yang sama (seed violet `#7C6CFF`, default gelap) kini dinyatakan sebagai skema warna Material 3 lengkap, plus skema terang.
 - Kartu akun informatif: lingkaran avatar berisi inisial alias + badge nomor slot, tanggal pembuatan format Indonesia (`d MMM yyyy`, locale `id-ID`), dan chevron. Aksi Ganti Nama/Hapus bisa dijangkau dua cara: tombol overflow (⋮) atau tekan-lama pada kartu.
 - State UI eksplisit untuk semua kondisi: **Loading** (indikator progres), **Empty** (ikon + penjelasan + tombol Tambah Akun), **Error** (pesan + tombol Coba Lagi), **Content** (daftar akun).
-- Validasi form: rename dengan nama kosong ditolak dan errornya tampil di field itu sendiri; menambah akun ke-11 ditolak dengan snackbar "Sudah penuh: maksimal 10 akun."; alias kosong saat menambah tetap memakai nama default "Akun N" (perilaku lama).
+- Validasi form: rename dengan nama kosong ditolak dan errornya tampil di field itu sendiri; menambah akun ke-51 ditolak dengan snackbar "Sudah penuh: maksimal 50 akun."; alias kosong saat menambah tetap memakai nama default "Akun N" (perilaku lama).
 - Umpan balik satu-kali via snackbar untuk hasil tambah/hapus akun dan kegagalan operasi.
 
 **Arsitektur & kualitas kode**
@@ -68,7 +68,7 @@ kharuimuse-compose/
             ├── di/
             │   └── AppContainer.kt       # DI manual
             ├── domain/
-            │   ├── model/Account.kt      # + SlotConstraints (slot 1..10)
+            │   ├── model/Account.kt      # + SlotConstraints (slot 1..50)
             │   ├── repository/AccountRepository.kt
             │   └── usecase/              # Get/Add/Rename/DeleteAccountUseCase
             ├── data/
@@ -79,7 +79,7 @@ kharuimuse-compose/
                 ├── manager/              # ManagerScreen, ManagerViewModel, ManagerUiState
                 │   └── components/       # AccountCard, EmptyState
                 ├── navigation/           # KharuiNavHost (destinasi tunggal Manager)
-                └── session/              # AccountSessionActivity, SlotActivities (10 slot),
+                └── session/              # AccountSessionActivity, SlotActivities (50 slot),
                     │                     # WebViewDataDirectory, SessionLauncher
                     └── download/         # SessionDownloads, BlobDownloadBridge
 ```
@@ -108,7 +108,7 @@ gradle wrapper --gradle-version 8.9   # sekali saja, menghasilkan gradlew + wrap
 
 ## 5. Fitur inti yang dipertahankan dari versi lama
 
-- Maksimal **10 akun** (slot 1..10); slot yang dialokasikan selalu slot kosong terendah; alias kosong saat menambah akun menjadi nama default "Akun N".
+- Maksimal **50 akun** (slot 1..50); slot yang dialokasikan selalu slot kosong terendah; alias kosong saat menambah akun menjadi nama default "Akun N".
 - Registry menyimpan **metadata saja** (slot, alias, createdAt) — password dan cookie tidak pernah ditulis ke registry; cookie hidup di data directory WebView tiap slot.
 - Isolasi per slot: 10 activity sesi, masing-masing `android:process=":slotN"` + `launchMode="singleTask"`; `WebView.setDataDirectorySuffix("slotN")` diterapkan **tepat sekali per proses** dengan guard + try/catch (perbaikan crash v0.1).
 - Hapus akun → flag wipe untuk slot; saat sesi slot itu dimulai dengan flag wipe: cookie dibersihkan (`CookieManager.removeAllCookies` + flush), `WebStorage.deleteAllData`, cache/history/form data dibersihkan, flag dihapus (wipe hanya sekali).
