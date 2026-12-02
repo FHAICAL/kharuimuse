@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+
+    <application
+        android:name=".KharuiMuseApp"
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:theme="@style/Theme.KharuiMuse"
+        android:usesCleartextTraffic="false">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.KharuiMuse">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity android:name=".presentation.session.Slot1Activity" android:exported="false" android:process=":slot1" android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden" android:label="KharuiMuse Slot 1" android:theme="@style/Theme.KharuiMuse" />
+        <activity android:name=".presentation.session.Slot2Activity" android:exported="false" android:process=":slot2" android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden" android:label="KharuiMuse Slot 2" android:theme="@style/Theme.KharuiMuse" />
+        <activity android:name=".presentation.session.Slot3Activity" android:exported="false" android:process=":slot3" android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden" android:label="KharuiMuse Slot 3" android:theme="@style/Theme.KharuiMuse" />
+        <activity android:name=".presentation.session.Slot4Activity" android:exported="false" android:process=":slot4" android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden" android:label="KharuiMuse Slot 4" android:theme="@style/Theme.KharuiMuse" />
+        <activity android:name=".presentation.session.Slot5Activity" android:exported="false" android:process=":slot5" android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden" android:label="KharuiMuse Slot 5" android:theme="@style/Theme.KharuiMuse" />
+        <activity android:name=".presentation.session.Slot6Activity" android:exported="false" android:process=":slot6" android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden" android:label="KharuiMuse Slot 6" android:theme="@style/Theme.KharuiMuse" />
+        <activity android:name=".presentation.session.Slot7Activity" android:exported="false" android:process=":slot7" android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden" android:label="KharuiMuse Slot 7" android:theme="@style/Theme.KharuiMuse" />
+        <activity android:name=".presentation.session.Slot8Activity" android:exported="false" android:process=":slot8" android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden" android:label="KharuiMuse Slot 8" android:theme="@style/Theme.KharuiMuse" />
+        <activity android:name=".presentation.session.Slot9Activity" android:exported="false" android:process=":slot9" android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden" android:label="KharuiMuse Slot 9" android:theme="@style/Theme.KharuiMuse" />
+        <activity android:name=".presentation.session.Slot10Activity" android:exported="false" android:process=":slot10" android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden" android:label="KharuiMuse Slot 10" android:theme="@style/Theme.KharuiMuse" />
+    </application>
+</manifest>
