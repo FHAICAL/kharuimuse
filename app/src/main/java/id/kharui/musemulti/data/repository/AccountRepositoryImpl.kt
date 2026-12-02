@@ -8,14 +8,17 @@ import id.kharui.musemulti.domain.usecase.AddAccountUseCase
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Implementasi [AccountRepository] di atas file JSON lokal.
  *
  * State disimpan sebagai StateFlow di memori proses manager; setiap mutasi
  * menulis ulang registry secara atomik lewat data source. Semua mutasi
- * di-@Synchronized agar race antar-tap cepat (mis. dua tap "Tambah" yang
- * berurutan) tidak bisa mengalokasikan slot yang sama dua kali.
+ * dikunci [Mutex] agar race antar-tap cepat (mis. dua tap "Tambah" yang
+ * berurutan) tidak bisa mengalokasikan slot yang sama dua kali. (@Synchronized
+ * tidak bisa dipakai di fungsi suspend — itu error kompilasi.)
  */
 class AccountRepositoryImpl(
     private val dataSource: AccountsRegistryDataSource,
@@ -26,6 +29,8 @@ class AccountRepositoryImpl(
 
     private val _loadError = MutableStateFlow<String?>(null)
     override val loadError: Flow<String?> = _loadError.asStateFlow()
+
+    private val mutex = Mutex()
 
     init {
         reload()
@@ -42,22 +47,21 @@ class AccountRepositoryImpl(
         }
     }
 
-    @Synchronized
-    override suspend fun addAccount(alias: String): Result<Account> {
+    override suspend fun addAccount(alias: String): Result<Account> = mutex.withLock {
         // Baca ulang dari disk tepat sebelum menulis: menutup race bila daftar
         // di memori tertinggal dari perubahan terakhir.
         val current = try {
             dataSource.load()
         } catch (e: Exception) {
-            return Result.failure(e)
+            return@withLock Result.failure(e)
         }
         if (current.size >= SlotConstraints.MAX_ACCOUNTS) {
-            return Result.failure(IllegalStateException(AddAccountUseCase.FULL_MESSAGE))
+            return@withLock Result.failure(IllegalStateException(AddAccountUseCase.FULL_MESSAGE))
         }
         val slot = lowestFreeSlot(current)
-            ?: return Result.failure(IllegalStateException(AddAccountUseCase.FULL_MESSAGE))
+            ?: return@withLock Result.failure(IllegalStateException(AddAccountUseCase.FULL_MESSAGE))
         if (current.any { it.slot == slot }) {
-            return Result.failure(IllegalStateException("Slot $slot baru saja terisi, coba lagi."))
+            return@withLock Result.failure(IllegalStateException("Slot $slot baru saja terisi, coba lagi."))
         }
         val account = Account(
             slot = slot,
@@ -68,40 +72,40 @@ class AccountRepositoryImpl(
         dataSource.save(updated)
         _accounts.value = updated
         _loadError.value = null
-        return Result.success(account)
+        Result.success(account)
     }
 
-    @Synchronized
-    override suspend fun renameAccount(slot: Int, alias: String): Result<Unit> {
+    override suspend fun renameAccount(slot: Int, alias: String): Result<Unit> = mutex.withLock {
         val current = try {
             dataSource.load()
         } catch (e: Exception) {
-            return Result.failure(e)
+            return@withLock Result.failure(e)
         }
         if (current.none { it.slot == slot }) {
-            return Result.failure(NoSuchElementException("Akun pada slot $slot tidak ditemukan."))
+            return@withLock Result.failure(NoSuchElementException("Akun pada slot $slot tidak ditemukan."))
         }
         val updated = current.map { if (it.slot == slot) it.copy(alias = alias) else it }
         dataSource.save(updated)
         _accounts.value = updated
-        return Result.success(Unit)
+        Result.success(Unit)
     }
 
-    @Synchronized
     override suspend fun deleteAccount(slot: Int) {
-        val current = try {
-            dataSource.load()
-        } catch (e: Exception) {
-            // Registry tidak terbaca: jangan ubah state, jangan tandai wipe.
-            return
+        mutex.withLock {
+            val current = try {
+                dataSource.load()
+            } catch (e: Exception) {
+                // Registry tidak terbaca: jangan ubah state, jangan tandai wipe.
+                return@withLock
+            }
+            val updated = current.filterNot { it.slot == slot }
+            dataSource.save(updated)
+            _accounts.value = updated
+            // Data sesi (cookie/storage WebView) tidak dihapus dari sini — proses
+            // manager tidak boleh menyentuh data directory proses slot. Cukup
+            // tandai; proses slot yang akan me-wipe datanya sendiri saat start.
+            dataSource.requestWipe(slot)
         }
-        val updated = current.filterNot { it.slot == slot }
-        dataSource.save(updated)
-        _accounts.value = updated
-        // Data sesi (cookie/storage WebView) tidak dihapus dari sini — proses
-        // manager tidak boleh menyentuh data directory proses slot. Cukup
-        // tandai; proses slot yang akan me-wipe datanya sendiri saat start.
-        dataSource.requestWipe(slot)
     }
 
     override fun aliasFor(slot: Int): String = dataSource.aliasFor(slot)
