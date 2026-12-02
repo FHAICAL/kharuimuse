@@ -55,18 +55,29 @@ object SessionDownloads {
     fun buildBlobFetchJs(url: String, mimeType: String?): String {
         val safeUrl = url.replace("\\", "\\\\").replace("'", "\\'")
         val safeMime = (mimeType ?: "").replace("'", "\\'")
+        // Urutan sumber byte: (1) Blob yang disimpan hook sejak
+        // createObjectURL (kebal pencabutan URL oleh halaman), (2) fetch
+        // URL-nya sebagai cadangan. Nama berkas diambil dari catatan klik
+        // hook (atribut download tautan), bukan lagi selalu "unduhan".
         return "(function(){" +
-            "fetch('" + safeUrl + "').then(function(r){return r.blob();}).then(function(b){" +
-            "var name='unduhan';" +
+            "var url='" + safeUrl + "';" +
+            "var hint='';" +
+            "try{var l=window.__khLastDownload;" +
+            "if(l&&(Date.now()-l.ts)<30000&&(!l.url||l.url===url)){hint=l.name||'';}}catch(e){}" +
+            "function done(b){" +
             "var reader=new FileReader();" +
             "reader.onload=function(){" +
             "var dataUrl=reader.result;" +
             "var b64=dataUrl.substring(dataUrl.indexOf(',')+1);" +
-            "KharuiDL.save(name,(b.type||'" + safeMime + "'),b64);" +
+            "KharuiDL.save(hint||'unduhan',(b.type||'" + safeMime + "'),b64);" +
             "};" +
             "reader.onerror=function(){KharuiDL.fail('Gagal membaca blob');};" +
             "reader.readAsDataURL(b);" +
-            "}).catch(function(e){KharuiDL.fail(''+e);});" +
+            "}" +
+            "var reg=(window.__khBlobs&&window.__khBlobs[url])||null;" +
+            "if(reg){done(reg);}" +
+            "else{fetch(url).then(function(r){return r.blob();}).then(done)" +
+            ".catch(function(e){KharuiDL.fail(''+e);});}" +
             "})();"
     }
 }
