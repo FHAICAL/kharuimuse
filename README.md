@@ -1,0 +1,137 @@
+# KharuiMuse — Rebuild Kotlin + Jetpack Compose
+
+Pengelola multi-akun Muse untuk Android: maksimal 10 akun, masing-masing
+terisolasi di proses Android dan data directory WebView-nya sendiri, sehingga
+cookie/sesi antar-akun tidak pernah saling tertukar.
+
+Dokumen ini adalah laporan rebuild dari versi Java v0.2 (`~/workspace/kharuimuse/`)
+menjadi proyek **Kotlin + Jetpack Compose + Material 3** dengan arsitektur
+Clean Architecture + MVVM. Semua kode ditulis ulang; yang dipertahankan adalah
+*logika bisnis dan perilaku* versi lama, bukan struktur filenya.
+
+---
+
+## 1. Analisis versi lama (Java v0.2)
+
+| Aspek | Kondisi versi lama |
+|---|---|
+| Bahasa & UI | Java, seluruh UI dibangun programatik dengan `LinearLayout`/`TextView`/`Button` yang dibuat satu per satu di kode — kaku, tidak mengikuti Material Design, sulit diubah tanpa menyentuh banyak kode tampilan. |
+| Struktur kode | Hampir semua logika menumpuk di 3 file besar: `MainActivity` (UI + dialog + navigasi), `AccountActivity` (sesi + unduhan + menu), `Registry` (I/O file). Tidak ada layer pemisah — UI memanggil I/O file secara langsung. |
+| State handling | Tidak ada. Tidak ada state Loading/Empty/Error: registry yang rusak diam-diam diperlakukan sebagai daftar kosong, kegagalan simpan ditelan (`catch (Exception ignored)`), dan pengguna tidak pernah tahu ada yang salah. |
+| Validasi input | Nyaris tidak ada: nama kosong pada rename tidak divalidasi di form, dialog bisa tertumpuk bila tombol diketuk cepat. |
+| Crash re-entry | v0.1 crash karena `WebView.setDataDirectorySuffix()` dipanggil tanpa syarat di setiap `onCreate` — Android melempar `IllegalStateException` bila WebView sudah terinisialisasi di proses yang sama. Sudah diperbaiki di v0.2 (guard sekali per proses + `singleTask` + debounce klik) dan **dipertahankan** di rebuild ini. |
+| Testabilitas | Sulit dites/dikembangkan: logika bisnis (pemilihan slot, aturan hapus/wipe) bercampur dengan `Activity` dan `Context` Android di mana-mana. |
+
+## 2. Perbaikan pada rebuild
+
+**UI/UX**
+- Material Design 3 penuh: `Scaffold`, `TopAppBar`, `ExtendedFloatingActionButton` "Tambah Akun", `Card`, `AlertDialog`, `OutlinedTextField` dengan `isError` + `supportingText`, `SnackbarHost`, `DropdownMenu`.
+- Tema brand yang sama (seed violet `#7C6CFF`, default gelap) kini dinyatakan sebagai skema warna Material 3 lengkap, plus skema terang.
+- Kartu akun informatif: lingkaran avatar berisi inisial alias + badge nomor slot, tanggal pembuatan format Indonesia (`d MMM yyyy`, locale `id-ID`), dan chevron. Aksi Ganti Nama/Hapus bisa dijangkau dua cara: tombol overflow (⋮) atau tekan-lama pada kartu.
+- State UI eksplisit untuk semua kondisi: **Loading** (indikator progres), **Empty** (ikon + penjelasan + tombol Tambah Akun), **Error** (pesan + tombol Coba Lagi), **Content** (daftar akun).
+- Validasi form: rename dengan nama kosong ditolak dan errornya tampil di field itu sendiri; menambah akun ke-11 ditolak dengan snackbar "Sudah penuh: maksimal 10 akun."; alias kosong saat menambah tetap memakai nama default "Akun N" (perilaku lama).
+- Umpan balik satu-kali via snackbar untuk hasil tambah/hapus akun dan kegagalan operasi.
+
+**Arsitektur & kualitas kode**
+- Clean Architecture satu modul: `domain` (model, kontrak repository, use case satu-tujuan), `data` (data source JSON + implementasi repository), `presentation` (tema, manager, navigasi, sesi), `di` (container manual).
+- MVVM: `ManagerViewModel` memegang satu `StateFlow<ManagerScreenState>`; Compose hanya me-render state dan mengirim event. State dialog (termasuk isi input dan error form) hidup di UI state sehingga selamat dari rotasi.
+- Registry kini gagal secara eksplisit: file rusak → `RegistryLoadException` → state Error di UI (bukan lagi daftar kosong diam-diam). Penulisan tetap atomik (file `.tmp` + fsync + rename).
+- Race slot ganda ditutup di dua lapis: use case meneruskan ke repository yang membaca ulang registry dari disk dan mengalokasikan slot di blok `@Synchronized` tepat sebelum menulis.
+- Pelajaran crash v0.1/v0.2 dipertahankan sebagai kode, bukan sekadar catatan: pemasang suffix data directory sekali-per-proses (`WebViewDataDirectory`), slot `launchMode="singleTask"`, dan debounce klik buka-akun 1,2 detik di ViewModel.
+- Tanpa Hilt dan tanpa Room — disengaja: aplikasi ini kecil, dependency sedikit, dan registry hanya menyimpan metadata; DI manual lewat `AppContainer` di `Application` membuat graf objek jelas tanpa codegen. Alasan yang sama untuk penyimpanan JSON file ketimbang database.
+
+**Navigasi (keputusan penting)**
+Layar sesi akun *tidak* menjadi destinasi NavController. Setiap sesi wajib berjalan di Activity pada proses Android-nya sendiri (`:slot1`…`:slot10`) demi isolasi data directory WebView, dan navigasi lintas-proses di Android selalu berupa peluncuran Intent Activity. Karena itu `KharuiNavHost` hanya berisi destinasi Manager, dan membuka sesi adalah *effect* Intent lewat `SessionLauncher` — bukan transisi NavController.
+
+## 3. Struktur proyek
+
+```
+kharuimuse-compose/
+├── build.gradle.kts                  # plugin (apply false), versi dari catalog
+├── settings.gradle.kts
+├── gradle.properties
+├── gradle/
+│   ├── libs.versions.toml            # version catalog: AGP 8.7.3, Kotlin 2.0.21,
+│   │                                 # Compose BOM 2024.12.01, Lifecycle 2.8.7,
+│   │                                 # Navigation 2.8.5, Coroutines 1.9.0
+│   └── wrapper/
+│       └── gradle-wrapper.properties # Gradle 8.9 (jar dihasilkan Android Studio /
+│                                     # perintah `gradle wrapper`)
+└── app/
+    ├── build.gradle.kts              # compileSdk/targetSdk 35, minSdk 26, JVM 17
+    └── src/main/
+        ├── AndroidManifest.xml
+        ├── res/ (values/strings.xml, values/themes.xml, mipmap-*/ic_launcher.png)
+        └── java/id/kharui/musemulti/
+            ├── KharuiMuseApp.kt          # Application, pemilik AppContainer
+            ├── MainActivity.kt           # host Compose manager (TIDAK pernah membuat WebView)
+            ├── di/
+            │   └── AppContainer.kt       # DI manual
+            ├── domain/
+            │   ├── model/Account.kt      # + SlotConstraints (slot 1..10)
+            │   ├── repository/AccountRepository.kt
+            │   └── usecase/              # Get/Add/Rename/DeleteAccountUseCase
+            ├── data/
+            │   ├── local/AccountsRegistryDataSource.kt  # JSON atomik + flag wipe
+            │   └── repository/AccountRepositoryImpl.kt
+            └── presentation/
+                ├── theme/                # Color.kt, Theme.kt, Type.kt
+                ├── manager/              # ManagerScreen, ManagerViewModel, ManagerUiState
+                │   └── components/       # AccountCard, EmptyState
+                ├── navigation/           # KharuiNavHost (destinasi tunggal Manager)
+                └── session/              # AccountSessionActivity, SlotActivities (10 slot),
+                    │                     # WebViewDataDirectory, SessionLauncher
+                    └── download/         # SessionDownloads, BlobDownloadBridge
+```
+
+## 4. Cara build
+
+Persyaratan: JDK 17, Android SDK 35.
+
+**Android Studio (disarankan)** — buka folder proyek ini di Android Studio
+Ladybug atau lebih baru, tunggu Gradle Sync, lalu **Run ▶** ke perangkat/emulator.
+Android Studio akan menghasilkan `gradle-wrapper.jar` yang belum ada di paket ini.
+
+**Command line**:
+
+```bash
+gradle wrapper --gradle-version 8.9   # sekali saja, menghasilkan gradlew + wrapper jar
+./gradlew assembleDebug               # APK debug di app/build/outputs/apk/debug/
+```
+
+> Catatan lingkungan: proyek ini **tidak bisa di-build di VM Muse** — jaringan
+> proses Java di VM tersebut diblokir sehingga Gradle tidak dapat mengunduh AGP
+> maupun dependency. Jalur build lokal yang tersedia adalah Android Studio di
+> laptop pengguna, atau CI seperti GitHub Actions. Kode di paket ini belum
+> pernah dikompilasi; ia ditulis dan di-review manual mengikuti API versi yang
+> dikunci di version catalog.
+
+## 5. Fitur inti yang dipertahankan dari versi lama
+
+- Maksimal **10 akun** (slot 1..10); slot yang dialokasikan selalu slot kosong terendah; alias kosong saat menambah akun menjadi nama default "Akun N".
+- Registry menyimpan **metadata saja** (slot, alias, createdAt) — password dan cookie tidak pernah ditulis ke registry; cookie hidup di data directory WebView tiap slot.
+- Isolasi per slot: 10 activity sesi, masing-masing `android:process=":slotN"` + `launchMode="singleTask"`; `WebView.setDataDirectorySuffix("slotN")` diterapkan **tepat sekali per proses** dengan guard + try/catch (perbaikan crash v0.1).
+- Hapus akun → flag wipe untuk slot; saat sesi slot itu dimulai dengan flag wipe: cookie dibersihkan (`CookieManager.removeAllCookies` + flush), `WebStorage.deleteAllData`, cache/history/form data dibersihkan, flag dihapus (wipe hanya sekali).
+- Sesi WebView memuat `https://muse.ai` dengan JavaScript, DOM storage, dan database aktif; zoom mati; navigasi http/https tetap di dalam WebView; skema `intent://` diteruskan ke Intent eksternal; tombol Back = WebView `goBack` dulu; bar atas berisi alias + tombol Ganti Akun (keluar sesi) + Reload + menu (Beranda, Hapus Data Sesi).
+- Unduhan: http/https lewat `DownloadManager` ke folder Downloads dengan header Cookie sesi + User-Agent dan nama file dari `URLUtil.guessFileName`; `blob:`/`data:` lewat JavaScript (fetch → FileReader base64) ke jembatan `KharuiDL`, disimpan via MediaStore Downloads (API 29+) atau folder Downloads publik lama (API 26–28, izin `WRITE_EXTERNAL_STORAGE` maxSdk 28); nama file disanitasi dengan nama cadangan bertimestamp + ekstensi dari MIME bila nama asli kosong.
+- Layar manager (proses default) tidak pernah membuat WebView — invarian yang menjaga skema isolasi.
+
+## 6. Sengaja BELUM termasuk (sama seperti Fase 1 versi lama)
+
+- Protocol transport (penukaran cookie → token gateway Muse)
+- Auto-approve persetujuan alat
+- Sinkronisasi antar-perangkat
+- Import cookie
+- Group chat multi-akun
+- Proxy per akun
+- Scraping/pemantauan kuota
+
+## Build via GitHub Actions
+
+Repo ini dilengkapi workflow `.github/workflows/build.yml`: setiap push ke
+`main` (atau pemicu manual `workflow_dispatch`) menjalankan
+`gradle assembleDebug` di runner GitHub (JDK 17 + Gradle 8.9 via
+setup-gradle, tanpa wrapper jar) dan mengunggah hasilnya sebagai artefak
+**KharuiMuse-debug-apk** (`app-debug.apk`, ter-sign debug key — bisa
+langsung diinstal untuk pengujian). Ikon launcher berupa adaptive icon
+vektor (bukan PNG) agar seluruh repo berisi berkas teks.
