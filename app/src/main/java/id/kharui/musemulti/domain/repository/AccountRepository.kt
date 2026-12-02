@@ -20,7 +20,7 @@ interface AccountRepository {
 
     /**
      * Menambah akun pada slot kosong terendah.
-     * Gagal bila sudah penuh (10 akun) — pengecekan ulang slot dilakukan di
+     * Gagal bila sudah penuh (50 akun) — pengecekan ulang slot dilakukan di
      * dalam implementasi tepat sebelum menulis, untuk menutup race antar-tap.
      */
     suspend fun addAccount(alias: String): Result<Account>
