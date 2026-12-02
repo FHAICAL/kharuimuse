@@ -9,6 +9,8 @@ import android.os.Build
 import android.os.Bundle
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -105,6 +107,12 @@ abstract class AccountSessionActivity : ComponentActivity() {
                         onSwitchAccount = { finish() },
                         onReload = { webView?.reload() },
                         onHome = { webView?.loadUrl(HOME_URL) },
+                        onOpenInBrowser = {
+                            val url = webView?.url ?: HOME_URL
+                            runCatching {
+                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            }
+                        },
                         onClearSession = {
                             clearSessionData()
                             webView?.apply {
@@ -137,8 +145,22 @@ abstract class AccountSessionActivity : ComponentActivity() {
             databaseEnabled = true
             setSupportZoom(false)
             builtInZoomControls = false
-            // User agent: biarkan default WebView.
+            javaScriptCanOpenWindowsAutomatically = true
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            mediaPlaybackRequiresUserGesture = false
+            // Situs Meta menolak/mendegradasi WebView yang terdeteksi: UA
+            // bawaan WebView memuat penanda "; wv". Buang penanda itu agar
+            // muse.ai melayani halaman yang sama seperti ke Chrome Android.
+            userAgentString = userAgentString.replace("; wv", "")
         }
+
+        // Cookie pihak ketiga MATI secara bawaan di WebView (berbeda dari
+        // Chrome). Alur login/app Muse membutuhkannya; tanpa ini halaman
+        // berhenti di shell kosong walau jaringan sibuk mengunduh aset.
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.setAcceptCookie(true)
+        cookieManager.setAcceptThirdPartyCookies(view, true)
 
         view.webViewClient = object : WebViewClient() {
             // Varian String ini deprecated sejak API 30, tetapi tetap varian
@@ -161,6 +183,24 @@ abstract class AccountSessionActivity : ComponentActivity() {
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                 }
                 return true
+            }
+
+            // Diagnostik: kegagalan muat frame utama JANGAN diam saja (itu
+            // yang membuat v1.0 tampil blank tanpa penjelasan). Tampilkan
+            // pesan error jaringannya ke pengguna lewat Toast.
+            override fun onReceivedError(
+                view: WebView,
+                request: WebResourceRequest?,
+                error: WebResourceError?,
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    Toast.makeText(
+                        this@AccountSessionActivity,
+                        "Gagal memuat: ${error?.description ?: "kesalahan jaringan"}",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
             }
         }
         view.webChromeClient = WebChromeClient()
@@ -251,6 +291,7 @@ private fun SessionContent(
     onSwitchAccount: () -> Unit,
     onReload: () -> Unit,
     onHome: () -> Unit,
+    onOpenInBrowser: () -> Unit,
     onClearSession: () -> Unit,
     webViewFactory: () -> WebView,
 ) {
@@ -282,6 +323,13 @@ private fun SessionContent(
                         onClick = {
                             menuExpanded = false
                             onHome()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Buka di Browser") },
+                        onClick = {
+                            menuExpanded = false
+                            onOpenInBrowser()
                         },
                     )
                     DropdownMenuItem(
