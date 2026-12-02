@@ -7,13 +7,16 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.app.AlertDialog
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -62,6 +65,9 @@ abstract class AccountSessionActivity : ComponentActivity() {
 
     private var webView: WebView? = null
     private lateinit var blobBridge: BlobDownloadBridge
+
+    /** Pesan konsol JS terakhir (untuk dialog Diagnostik). */
+    private val consoleLog = ArrayDeque<String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // 1) Suffix data directory: statement pertama, sebelum super & WebView.
@@ -113,6 +119,7 @@ abstract class AccountSessionActivity : ComponentActivity() {
                                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                             }
                         },
+                        onDiagnostics = { showDiagnostics() },
                         onClearSession = {
                             clearSessionData()
                             webView?.apply {
@@ -149,10 +156,14 @@ abstract class AccountSessionActivity : ComponentActivity() {
             useWideViewPort = true
             loadWithOverviewMode = true
             mediaPlaybackRequiresUserGesture = false
-            // Situs Meta menolak/mendegradasi WebView yang terdeteksi: UA
-            // bawaan WebView memuat penanda "; wv". Buang penanda itu agar
-            // muse.ai melayani halaman yang sama seperti ke Chrome Android.
-            userAgentString = userAgentString.replace("; wv", "")
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            // Situs Meta menolak/mendegradasi WebView yang terdeteksi. Resep
+            // yang sama dengan aplikasi pembungkus Muse yang terbukti jalan:
+            // buang penanda "; wv" DAN token "Version/x.y" dari UA bawaan,
+            // sehingga UA identik pola Chrome Android biasa.
+            userAgentString = userAgentString
+                .replace("; wv)", ")")
+                .replace(Regex("""Version/\d+(\.\d+)*\s+"""), "")
         }
 
         // Cookie pihak ketiga MATI secara bawaan di WebView (berbeda dari
@@ -203,7 +214,20 @@ abstract class AccountSessionActivity : ComponentActivity() {
                 }
             }
         }
-        view.webChromeClient = WebChromeClient()
+        view.webChromeClient = object : WebChromeClient() {
+            // Tangkap pesan konsol JS: bila bundle aplikasi Muse melempar
+            // error saat start, di sinilah buktinya terlihat (menu Diagnostik).
+            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                if (consoleMessage != null) {
+                    val line = "[${consoleMessage.messageLevel()}] ${consoleMessage.message()}"
+                    synchronized(consoleLog) {
+                        consoleLog.addLast(line)
+                        while (consoleLog.size > 30) consoleLog.removeFirst()
+                    }
+                }
+                return true
+            }
+        }
 
         view.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             when {
@@ -253,6 +277,31 @@ abstract class AccountSessionActivity : ComponentActivity() {
         return view
     }
 
+    /**
+     * Dialog diagnostik: URL + judul halaman + ukuran isi dokumen + pesan
+     * konsol JS terakhir. Membedakan tiga kegagalan yang tampilannya sama-sama
+     * "blank": halaman tidak ter-render (body kosong), JS error saat aplikasi
+     * start (konsol), atau konten ada tapi lapisan gambar WebView bermasalah.
+     */
+    private fun showDiagnostics() {
+        val view = webView ?: return
+        view.evaluateJavascript(
+            "(document.title || '') + '|' + (document.body ? document.body.innerHTML.length : -1) + '|' + (document.readyState || '')",
+        ) { result ->
+            val consoleText = synchronized(consoleLog) {
+                if (consoleLog.isEmpty()) "(konsol kosong)" else consoleLog.joinToString("\n")
+            }
+            val message = "URL: ${view.url}\n" +
+                "Judul & isi: $result\n\n" +
+                "Konsol JS terakhir:\n$consoleText"
+            AlertDialog.Builder(this)
+                .setTitle("Diagnostik sesi slot $slot")
+                .setMessage(message)
+                .setPositiveButton("Tutup", null)
+                .show()
+        }
+    }
+
     private fun clearSessionData() {
         val cookies = CookieManager.getInstance()
         cookies.removeAllCookies(null)
@@ -292,6 +341,7 @@ private fun SessionContent(
     onReload: () -> Unit,
     onHome: () -> Unit,
     onOpenInBrowser: () -> Unit,
+    onDiagnostics: () -> Unit,
     onClearSession: () -> Unit,
     webViewFactory: () -> WebView,
 ) {
@@ -330,6 +380,13 @@ private fun SessionContent(
                         onClick = {
                             menuExpanded = false
                             onOpenInBrowser()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Diagnostik") },
+                        onClick = {
+                            menuExpanded = false
+                            onDiagnostics()
                         },
                     )
                     DropdownMenuItem(
