@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -147,7 +148,12 @@ abstract class AccountSessionActivity : ComponentActivity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         bar.addView(title)
-        bar.addView(barButton("Ganti Akun") { finish() })
+        // Ganti Akun sebagai ikon saja (permintaan user 2026-12-02): simbol
+        // tukar ⇄, dengan deskripsi konten tetap "Ganti Akun".
+        bar.addView(barButton("⇄") { finish() }.apply {
+            textSize = 20f
+            contentDescription = "Ganti Akun"
+        })
         bar.addView(barButton("↻") { webView?.reload() })
         val menuButton = barButton("⋮") { }
         menuButton.setOnClickListener { showSessionMenu(menuButton) }
@@ -230,6 +236,21 @@ abstract class AccountSessionActivity : ComponentActivity() {
         cookieManager.setAcceptThirdPartyCookies(view, true)
 
         view.webViewClient = object : WebViewClient() {
+            // Pasang hook unduhan sedini mungkin di setiap dokumen: mencatat
+            // Blob sejak createObjectURL dipanggil halaman (lihat HOOK_JS).
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                view?.evaluateJavascript(HOOK_JS, null)
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                // Idempoten (berjaga bila onPageStarted terlewat); SPA Muse
+                // jarang memicu ini lagi setelah muat awal.
+                view?.evaluateJavascript(HOOK_JS, null)
+            }
+
+
             // Varian String ini deprecated sejak API 30, tetapi tetap varian
             // yang dipanggil WebView untuk navigasi biasa; perilakunya sama.
             @Suppress("DEPRECATION")
@@ -382,6 +403,55 @@ abstract class AccountSessionActivity : ComponentActivity() {
     }
 
     companion object {
+        /**
+         * Hook JS unduhan (pola yang sama dengan pembungkus Muse yang
+         * terbukti): halaman web mencabut (revoke) blob URL-nya segera
+         * setelah klik unduh, sehingga fetch ulang dari DownloadListener
+         * kalah balapan dan gagal "Failed to fetch" (terjadi di v1.5).
+         * Hook ini menyimpan referensi Blob sejak createObjectURL, menahan
+         * revoke untuk URL terdaftar (maks. 5 terakhir), dan mencatat nama
+         * berkas asli dari atribut download tautan yang diklik.
+         */
+        private const val HOOK_JS = """
+(function(){
+  if (window.__khHooked) return;
+  window.__khHooked = true;
+  window.__khBlobs = window.__khBlobs || {};
+  var origCreate = URL.createObjectURL.bind(URL);
+  var origRevoke = URL.revokeObjectURL.bind(URL);
+  URL.createObjectURL = function(obj) {
+    var u = origCreate(obj);
+    try {
+      if (obj instanceof Blob) {
+        window.__khBlobs[u] = obj;
+        var keys = Object.keys(window.__khBlobs);
+        while (keys.length > 5) {
+          var k = keys.shift();
+          try { origRevoke(k); } catch (e) {}
+          delete window.__khBlobs[k];
+        }
+      }
+    } catch (e) {}
+    return u;
+  };
+  URL.revokeObjectURL = function(u) {
+    if (window.__khBlobs && window.__khBlobs[u]) return;
+    return origRevoke(u);
+  };
+  document.addEventListener('click', function(ev) {
+    try {
+      var a = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+      if (!a) return;
+      var dl = a.getAttribute('download');
+      var href = a.href || '';
+      if (dl !== null || href.indexOf('blob:') === 0 || href.indexOf('data:') === 0) {
+        window.__khLastDownload = { url: href, name: (dl || '').trim(), ts: Date.now() };
+      }
+    } catch (e) {}
+  }, true);
+})();
+"""
+
         const val HOME_URL = "https://muse.ai"
         private const val TEST_URL = "https://example.com"
         private const val BRIDGE_NAME = "KharuiDL"
