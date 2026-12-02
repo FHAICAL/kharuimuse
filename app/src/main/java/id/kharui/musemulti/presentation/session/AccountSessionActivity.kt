@@ -2,7 +2,6 @@ package id.kharui.musemulti.presentation.session
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -12,7 +11,6 @@ import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.ViewGroup
-import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -60,9 +58,6 @@ abstract class AccountSessionActivity : ComponentActivity() {
 
     private var webView: WebView? = null
     private lateinit var blobBridge: BlobDownloadBridge
-
-    /** Pesan konsol JS terakhir (untuk dialog Diagnostik). */
-    private val consoleLog = ArrayDeque<String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // 1) Suffix data directory: statement pertama, sebelum super & WebView.
@@ -175,7 +170,6 @@ abstract class AccountSessionActivity : ComponentActivity() {
         val menu = PopupMenu(this, anchor)
         menu.menu.add(0, MENU_HOME, 0, "Beranda")
         menu.menu.add(0, MENU_BROWSER, 1, "Buka di Browser")
-        menu.menu.add(0, MENU_DIAGNOSTICS, 2, "Diagnostik")
         menu.menu.add(0, MENU_CLEAR, 3, "Hapus Data Sesi")
         menu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
@@ -184,7 +178,6 @@ abstract class AccountSessionActivity : ComponentActivity() {
                     val url = webView?.url ?: HOME_URL
                     runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
                 }
-                MENU_DIAGNOSTICS -> showDiagnostics()
                 MENU_CLEAR -> {
                     clearSessionData()
                     webView?.apply {
@@ -290,19 +283,7 @@ abstract class AccountSessionActivity : ComponentActivity() {
                 }
             }
         }
-        view.webChromeClient = object : WebChromeClient() {
-            // Tangkap pesan konsol JS untuk dialog Diagnostik.
-            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
-                if (consoleMessage != null) {
-                    val line = "[${consoleMessage.messageLevel()}] ${consoleMessage.message()}"
-                    synchronized(consoleLog) {
-                        consoleLog.addLast(line)
-                        while (consoleLog.size > 30) consoleLog.removeFirst()
-                    }
-                }
-                return true
-            }
-        }
+        view.webChromeClient = WebChromeClient()
 
         view.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             when {
@@ -350,33 +331,6 @@ abstract class AccountSessionActivity : ComponentActivity() {
 
         view.loadUrl(HOME_URL)
         return view
-    }
-
-    /**
-     * Dialog diagnostik: URL + judul halaman + ukuran isi dokumen + pesan
-     * konsol JS terakhir, plus tombol "Muat Halaman Uji" (example.com)
-     * sebagai pembeda WebView-sehat vs khusus-muse.ai.
-     */
-    private fun showDiagnostics() {
-        val view = webView ?: return
-        view.evaluateJavascript(
-            "(document.title || '') + '|' + (document.body ? document.body.innerHTML.length : -1) + '|' + (document.readyState || '')",
-        ) { result ->
-            val consoleText = synchronized(consoleLog) {
-                if (consoleLog.isEmpty()) "(konsol kosong)" else consoleLog.joinToString("\n")
-            }
-            val message = "URL: ${view.url}\n" +
-                "Judul & isi: $result\n\n" +
-                "Konsol JS terakhir:\n$consoleText"
-            AlertDialog.Builder(this)
-                .setTitle("Diagnostik sesi slot $slot")
-                .setMessage(message)
-                .setPositiveButton("Tutup", null)
-                .setNeutralButton("Muat Halaman Uji") { _, _ ->
-                    view.loadUrl(TEST_URL)
-                }
-                .show()
-        }
     }
 
     private fun clearSessionData() {
@@ -453,12 +407,10 @@ abstract class AccountSessionActivity : ComponentActivity() {
 """
 
         const val HOME_URL = "https://muse.ai"
-        private const val TEST_URL = "https://example.com"
         private const val BRIDGE_NAME = "KharuiDL"
         private const val REQUEST_STORAGE = 7
         private const val MENU_HOME = 1
         private const val MENU_BROWSER = 2
-        private const val MENU_DIAGNOSTICS = 3
         private const val MENU_CLEAR = 4
     }
 }
