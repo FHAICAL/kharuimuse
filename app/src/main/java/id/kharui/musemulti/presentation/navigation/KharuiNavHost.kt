@@ -14,7 +14,7 @@ import id.kharui.musemulti.presentation.session.SessionLauncher
  *
  * Keputusan arsitektur: layar sesi akun TIDAK bisa menjadi destinasi
  * NavController karena setiap sesi wajib berjalan di Activity pada proses
- * Android-nya sendiri (:slot1..:slot10) demi isolasi data directory WebView.
+ * Android-nya sendiri (:slot1..:slot50) demi isolasi data directory WebView.
  * Navigasi lintas-proses di Android selalu berupa peluncuran Intent Activity,
  * jadi membuka sesi adalah sebuah *effect* dari layar Manager (lewat
  * [SessionLauncher]), bukan transisi NavController. NavHost tetap dipakai agar
