@@ -298,6 +298,12 @@ abstract class AccountSessionActivity : ComponentActivity() {
                 .setTitle("Diagnostik sesi slot $slot")
                 .setMessage(message)
                 .setPositiveButton("Tutup", null)
+                // Pembeda cepat untuk laporan blank berikutnya: bila halaman
+                // uji ini tampil, WebView sehat dan masalahnya khusus muse.ai;
+                // bila ikut blank, masalahnya di lapisan gambar WebView kita.
+                .setNeutralButton("Muat Halaman Uji") { _, _ ->
+                    view.loadUrl(TEST_URL)
+                }
                 .show()
         }
     }
@@ -327,6 +333,7 @@ abstract class AccountSessionActivity : ComponentActivity() {
 
     companion object {
         const val HOME_URL = "https://muse.ai"
+        private const val TEST_URL = "https://example.com"
         private const val BRIDGE_NAME = "KharuiDL"
         private const val REQUEST_STORAGE = 7
     }
@@ -401,9 +408,13 @@ private fun SessionContent(
         )
         AndroidView(
             factory = { webViewFactory() },
-            modifier = Modifier
-                .fillMaxSize()
-                .weight(1f),
+            // HANYA weight(1f): kombinasi fillMaxSize()+weight pada AndroidView
+            // bisa membuat WebView terukur setinggi 0 di Compose — halamannya
+            // selesai dimuat (DOM lengkap) tapi area gambarnya nol, sehingga
+            // yang terlihat hanya latar gelap aplikasi. Itulah bug "blank"
+            // v1.0–v1.2 (bukti: Diagnostik menunjukkan body 94rb karakter,
+            // readyState complete, tanpa error JS fatal).
+            modifier = Modifier.weight(1f),
         )
     }
 }
