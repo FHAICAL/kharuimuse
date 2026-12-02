@@ -26,6 +26,8 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import id.kharui.musemulti.KharuiMuseApp
 import id.kharui.musemulti.presentation.session.download.BlobDownloadBridge
 import id.kharui.musemulti.presentation.session.download.SessionDownloads
@@ -113,6 +115,15 @@ abstract class AccountSessionActivity : ComponentActivity() {
             1f,
         )
         root.addView(view)
+        // Android 15 menggambar edge-to-edge secara bawaan: tanpa ini bar
+        // atas tertutup status bar sistem (judul & "Ganti Akun" bertumpuk
+        // dengan jam/ikon sinyal — terlihat pada uji v1.4). Geser seluruh
+        // isi ke bawah status bar dan ke atas navigation bar.
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(0, bars.top, 0, bars.bottom)
+            insets
+        }
         setContentView(root)
     }
 
