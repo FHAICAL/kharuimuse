@@ -2,11 +2,15 @@ package id.kharui.musemulti.presentation.session
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.Gravity
+import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -16,47 +20,35 @@ import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.app.AlertDialog
+import android.widget.LinearLayout
+import android.widget.PopupMenu
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
-import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.viewinterop.AndroidView
 import id.kharui.musemulti.KharuiMuseApp
 import id.kharui.musemulti.presentation.session.download.BlobDownloadBridge
 import id.kharui.musemulti.presentation.session.download.SessionDownloads
-import id.kharui.musemulti.presentation.theme.KharuiMuseTheme
 
 /**
  * Satu sesi akun Muse. Kelas abstrak ini diwarisi 10 activity slot konkret;
  * setiap slot berjalan di proses Android-nya sendiri (:slotN, lihat manifest)
  * dengan data directory WebView "slotN" — itulah isolasi antar-akun.
  *
+ * MENGAPA tampilan native (bukan Compose): v1.0–v1.3 menanam WebView lewat
+ * AndroidView Compose. Bukti perangkat (Diagnostik v1.2/v1.3): dokumen
+ * muse.ai selesai dimuat penuh (isi 94rb karakter, readyState complete,
+ * tanpa error JS fatal) dan halaman uji statis tampil normal, tetapi
+ * muse.ai hanya menggambar kosong/acak sesekali. Semua pembungkus Muse
+ * yang terbukti jalan (termasuk versi Java aplikasi ini dan MusK) menanam
+ * WebView di layout View klasik. Sejak v1.4 layar sesi memakai layout
+ * native; Compose tetap dipakai di layar manager (proses utama).
+ *
  * Urutan onCreate yang TIDAK boleh diubah:
  * 1) Pasang suffix data directory (sekali per proses, lihat
  *    [WebViewDataDirectory]) — sebelum WebView apa pun dibuat.
  * 2) Bila ada flag wipe untuk slot ini, bersihkan cookie/storage dulu.
- * 3) Baru buat UI Compose + WebView.
+ * 3) Bangun layout, lalu buat WebView dan muat HOME_URL.
  */
 abstract class AccountSessionActivity : ComponentActivity() {
 
@@ -104,42 +96,95 @@ abstract class AccountSessionActivity : ComponentActivity() {
             },
         )
 
-        // 3) UI.
-        setContent {
-            KharuiMuseTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    SessionContent(
-                        alias = alias,
-                        onSwitchAccount = { finish() },
-                        onReload = { webView?.reload() },
-                        onHome = { webView?.loadUrl(HOME_URL) },
-                        onOpenInBrowser = {
-                            val url = webView?.url ?: HOME_URL
-                            runCatching {
-                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                            }
-                        },
-                        onDiagnostics = { showDiagnostics() },
-                        onClearSession = {
-                            clearSessionData()
-                            webView?.apply {
-                                clearCache(true)
-                                clearHistory()
-                                clearFormData()
-                                loadUrl(HOME_URL)
-                            }
-                            Toast.makeText(
-                                this@AccountSessionActivity,
-                                "Data sesi dihapus. Memuat ulang\u2026",
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        },
-                        webViewFactory = { createWebView(wipe) },
-                    )
-                }
-            }
+        // 3) Layout native: bar atas ramping + WebView memenuhi sisa layar.
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            setBackgroundColor(Color.rgb(23, 23, 31))
+        }
+        root.addView(buildTopBar(alias))
+        val view = createWebView(wipe)
+        view.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            0,
+            1f,
+        )
+        root.addView(view)
+        setContentView(root)
+    }
+
+    /** Bar atas: nama akun (kiri), Ganti Akun, muat ulang, menu ⋮ (kanan). */
+    private fun buildTopBar(alias: String): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+            setPadding(dp(16), dp(10), dp(8), dp(10))
+            setBackgroundColor(Color.rgb(23, 23, 31))
+        }
+        val title = TextView(this).apply {
+            text = alias
+            setTextColor(Color.WHITE)
+            textSize = 17f
+            maxLines = 1
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        bar.addView(title)
+        bar.addView(barButton("Ganti Akun") { finish() })
+        bar.addView(barButton("↻") { webView?.reload() })
+        val menuButton = barButton("⋮") { }
+        menuButton.setOnClickListener { showSessionMenu(menuButton) }
+        bar.addView(menuButton)
+        return bar
+    }
+
+    private fun barButton(label: String, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            text = label
+            setTextColor(Color.rgb(199, 191, 255))
+            textSize = 15f
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setOnClickListener { onClick() }
         }
     }
+
+    private fun showSessionMenu(anchor: TextView) {
+        val menu = PopupMenu(this, anchor)
+        menu.menu.add(0, MENU_HOME, 0, "Beranda")
+        menu.menu.add(0, MENU_BROWSER, 1, "Buka di Browser")
+        menu.menu.add(0, MENU_DIAGNOSTICS, 2, "Diagnostik")
+        menu.menu.add(0, MENU_CLEAR, 3, "Hapus Data Sesi")
+        menu.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                MENU_HOME -> webView?.loadUrl(HOME_URL)
+                MENU_BROWSER -> {
+                    val url = webView?.url ?: HOME_URL
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                }
+                MENU_DIAGNOSTICS -> showDiagnostics()
+                MENU_CLEAR -> {
+                    clearSessionData()
+                    webView?.apply {
+                        clearCache(true)
+                        clearHistory()
+                        clearFormData()
+                        loadUrl(HOME_URL)
+                    }
+                    Toast.makeText(this, "Data sesi dihapus. Memuat ulang…", Toast.LENGTH_SHORT).show()
+                }
+            }
+            true
+        }
+        menu.show()
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(wipe: Boolean): WebView {
@@ -152,23 +197,23 @@ abstract class AccountSessionActivity : ComponentActivity() {
             databaseEnabled = true
             setSupportZoom(false)
             builtInZoomControls = false
-            javaScriptCanOpenWindowsAutomatically = true
-            useWideViewPort = true
-            loadWithOverviewMode = true
+            // Setelan persis resep pembungkus Muse yang terbukti jalan:
+            // tanpa jendela ganda, tanpa viewport lebar / mode overview
+            // (keduanya sempat ditambahkan di v1.1 dan membuat tata letak
+            // muse.ai sesekali tampil acak), konten campuran kompatibel.
+            setSupportMultipleWindows(false)
+            javaScriptCanOpenWindowsAutomatically = false
             mediaPlaybackRequiresUserGesture = false
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            // Situs Meta menolak/mendegradasi WebView yang terdeteksi. Resep
-            // yang sama dengan aplikasi pembungkus Muse yang terbukti jalan:
-            // buang penanda "; wv" DAN token "Version/x.y" dari UA bawaan,
-            // sehingga UA identik pola Chrome Android biasa.
+            // Buang dua penanda WebView dari UA bawaan ("; wv" dan token
+            // "Version/x.y") agar muse.ai melayani halaman seperti Chrome.
             userAgentString = userAgentString
                 .replace("; wv)", ")")
                 .replace(Regex("""Version/\d+(\.\d+)*\s+"""), "")
         }
 
         // Cookie pihak ketiga MATI secara bawaan di WebView (berbeda dari
-        // Chrome). Alur login/app Muse membutuhkannya; tanpa ini halaman
-        // berhenti di shell kosong walau jaringan sibuk mengunduh aset.
+        // Chrome). Alur login/app Muse membutuhkannya.
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
         cookieManager.setAcceptThirdPartyCookies(view, true)
@@ -196,9 +241,8 @@ abstract class AccountSessionActivity : ComponentActivity() {
                 return true
             }
 
-            // Diagnostik: kegagalan muat frame utama JANGAN diam saja (itu
-            // yang membuat v1.0 tampil blank tanpa penjelasan). Tampilkan
-            // pesan error jaringannya ke pengguna lewat Toast.
+            // Diagnostik: kegagalan muat frame utama jangan diam saja —
+            // tampilkan pesan error jaringannya lewat Toast.
             override fun onReceivedError(
                 view: WebView,
                 request: WebResourceRequest?,
@@ -215,8 +259,7 @@ abstract class AccountSessionActivity : ComponentActivity() {
             }
         }
         view.webChromeClient = object : WebChromeClient() {
-            // Tangkap pesan konsol JS: bila bundle aplikasi Muse melempar
-            // error saat start, di sinilah buktinya terlihat (menu Diagnostik).
+            // Tangkap pesan konsol JS untuk dialog Diagnostik.
             override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
                 if (consoleMessage != null) {
                     val line = "[${consoleMessage.messageLevel()}] ${consoleMessage.message()}"
@@ -255,7 +298,7 @@ abstract class AccountSessionActivity : ComponentActivity() {
                     )
                     Toast.makeText(
                         this,
-                        if (name != null) "Mengunduh $name \u2026" else "Gagal memulai unduhan.",
+                        if (name != null) "Mengunduh $name …" else "Gagal memulai unduhan.",
                         Toast.LENGTH_SHORT,
                     ).show()
                 }
@@ -279,9 +322,8 @@ abstract class AccountSessionActivity : ComponentActivity() {
 
     /**
      * Dialog diagnostik: URL + judul halaman + ukuran isi dokumen + pesan
-     * konsol JS terakhir. Membedakan tiga kegagalan yang tampilannya sama-sama
-     * "blank": halaman tidak ter-render (body kosong), JS error saat aplikasi
-     * start (konsol), atau konten ada tapi lapisan gambar WebView bermasalah.
+     * konsol JS terakhir, plus tombol "Muat Halaman Uji" (example.com)
+     * sebagai pembeda WebView-sehat vs khusus-muse.ai.
      */
     private fun showDiagnostics() {
         val view = webView ?: return
@@ -298,9 +340,6 @@ abstract class AccountSessionActivity : ComponentActivity() {
                 .setTitle("Diagnostik sesi slot $slot")
                 .setMessage(message)
                 .setPositiveButton("Tutup", null)
-                // Pembeda cepat untuk laporan blank berikutnya: bila halaman
-                // uji ini tampil, WebView sehat dan masalahnya khusus muse.ai;
-                // bila ikut blank, masalahnya di lapisan gambar WebView kita.
                 .setNeutralButton("Muat Halaman Uji") { _, _ ->
                     view.loadUrl(TEST_URL)
                 }
@@ -336,85 +375,9 @@ abstract class AccountSessionActivity : ComponentActivity() {
         private const val TEST_URL = "https://example.com"
         private const val BRIDGE_NAME = "KharuiDL"
         private const val REQUEST_STORAGE = 7
-    }
-}
-
-/** Bar atas Material 3 yang ramping + WebView memenuhi sisa layar. */
-@OptIn(ExperimentalMaterial3Api::class)
-@androidx.compose.runtime.Composable
-private fun SessionContent(
-    alias: String,
-    onSwitchAccount: () -> Unit,
-    onReload: () -> Unit,
-    onHome: () -> Unit,
-    onOpenInBrowser: () -> Unit,
-    onDiagnostics: () -> Unit,
-    onClearSession: () -> Unit,
-    webViewFactory: () -> WebView,
-) {
-    var menuExpanded by remember { mutableStateOf(false) }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = {
-                Text(
-                    text = alias,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                )
-            },
-            actions = {
-                TextButton(onClick = onSwitchAccount) { Text("Ganti Akun") }
-                IconButton(onClick = onReload) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Muat ulang")
-                }
-                IconButton(onClick = { menuExpanded = true }) {
-                    Icon(Icons.Filled.MoreVert, contentDescription = "Menu sesi")
-                }
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("Beranda") },
-                        onClick = {
-                            menuExpanded = false
-                            onHome()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Buka di Browser") },
-                        onClick = {
-                            menuExpanded = false
-                            onOpenInBrowser()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Diagnostik") },
-                        onClick = {
-                            menuExpanded = false
-                            onDiagnostics()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Hapus Data Sesi") },
-                        onClick = {
-                            menuExpanded = false
-                            onClearSession()
-                        },
-                    )
-                }
-            },
-        )
-        AndroidView(
-            factory = { webViewFactory() },
-            // HANYA weight(1f): kombinasi fillMaxSize()+weight pada AndroidView
-            // bisa membuat WebView terukur setinggi 0 di Compose — halamannya
-            // selesai dimuat (DOM lengkap) tapi area gambarnya nol, sehingga
-            // yang terlihat hanya latar gelap aplikasi. Itulah bug "blank"
-            // v1.0–v1.2 (bukti: Diagnostik menunjukkan body 94rb karakter,
-            // readyState complete, tanpa error JS fatal).
-            modifier = Modifier.weight(1f),
-        )
+        private const val MENU_HOME = 1
+        private const val MENU_BROWSER = 2
+        private const val MENU_DIAGNOSTICS = 3
+        private const val MENU_CLEAR = 4
     }
 }
