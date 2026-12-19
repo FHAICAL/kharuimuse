@@ -8,3 +8,8 @@
 /captures/
 .externalNativeBuild/
 .cxx/
+*.p12
+*.jks
+*.keystore
+keystore.properties
+*keystore-password*

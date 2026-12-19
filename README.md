@@ -169,3 +169,20 @@ impor cookie, routing per akun, dan VLESS/SSH.
 Catatan verifikasi: build dan unit test source disiapkan untuk GitHub Actions.
 VPN nyata, consent Android, login, dan isolasi dua akun tetap harus diuji di
 perangkat dengan file `.conf` pengguna.
+
+## v2.2.1 — APK side-by-side dan signing stabil
+
+Build `sidebyside` memakai package `id.kharui.musemulti.v22`, label
+**KharuiMuse 2.2**, `versionCode 16`, dan `versionName 2.2.1`. Build ini untuk
+instalasi lama yang debug signing key-nya berubah sehingga upgrade
+same-package ditolak Android. Pasang berdampingan, login ulang semua akun,
+impor `.conf`, dan uji VPN/unduhan. Aplikasi lama baru dihapus setelah semua
+akun berhasil masuk; sesi lama tidak dapat dipindah otomatis karena package
+dan signature berbeda.
+
+Signing stabil dibaca Gradle dari environment:
+`KHARUIMUSE_KEYSTORE_PATH`, `KHARUIMUSE_KEYSTORE_PASSWORD`,
+`KHARUIMUSE_KEY_ALIAS`, dan `KHARUIMUSE_KEY_PASSWORD`. Di GitHub Actions,
+keystore diberikan sebagai secret `KHARUIMUSE_KEYSTORE_B64` (base64 file
+keystore) plus secret password/alias di atas. Keystore dan password tidak
+boleh masuk repo, chat, atau log.

@@ -462,7 +462,7 @@ fun ManagerScreen(
                     },
                     onOpenRelease = {
                         val url = updateInfo?.htmlUrl
-                            ?: "https://github.com/FHAICAL/kharuimuse/releases/tag/build-terbaru"
+                            ?: UpdateChecker.RELEASE_PAGE_URL
                         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
                     },
                     onDiagnostics = {
@@ -741,7 +741,7 @@ fun ManagerScreen(
             confirmButton = {
                 TextButton(onClick = {
                     val url = updateInfo?.htmlUrl
-                        ?: "https://github.com/FHAICAL/kharuimuse/releases/tag/build-terbaru"
+                        ?: UpdateChecker.RELEASE_PAGE_URL
                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
                     updateMessage = null
                 }) { Text("Buka GitHub") }

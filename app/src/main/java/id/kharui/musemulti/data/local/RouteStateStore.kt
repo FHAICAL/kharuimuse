@@ -2,6 +2,7 @@ package id.kharui.musemulti.data.local
 
 import android.content.Context
 import android.content.Intent
+import id.kharui.musemulti.BuildConfig
 import id.kharui.musemulti.domain.model.RouteState
 import id.kharui.musemulti.domain.model.RouteStatus
 import org.json.JSONObject
@@ -73,7 +74,8 @@ class RouteStateStore(context: Context) {
     }
 
     companion object {
-        const val ACTION_ROUTE_CHANGED = "id.kharui.musemulti.ROUTE_CHANGED"
+        val ACTION_ROUTE_CHANGED: String
+            get() = BuildConfig.APPLICATION_ID + ".ROUTE_CHANGED"
         private const val STALE_CONNECTED_MS = 150_000L
     }
 }

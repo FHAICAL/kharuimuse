@@ -4,6 +4,17 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// Signing stabil hanya dibaca dari environment (GitHub Actions secrets atau
+// shell lokal). Keystore dan password tidak pernah masuk repo.
+val stableKeystorePath = System.getenv("KHARUIMUSE_KEYSTORE_PATH")
+    ?.takeIf { it.isNotBlank() }
+val stableKeystorePassword = System.getenv("KHARUIMUSE_KEYSTORE_PASSWORD")
+val stableKeyAlias = System.getenv("KHARUIMUSE_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+    ?: "kharuimuse"
+val stableKeyPassword = System.getenv("KHARUIMUSE_KEY_PASSWORD")
+    ?: stableKeystorePassword
+val hasStableSigning = stableKeystorePath != null && stableKeystorePassword != null
+
 android {
     namespace = "id.kharui.musemulti"
     compileSdk = 35
@@ -12,17 +23,64 @@ android {
         applicationId = "id.kharui.musemulti"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "2.2"
+        versionCode = 16
+        versionName = "2.2.1"
+        manifestPlaceholders["appLabel"] = "KharuiMuse"
+        buildConfigField("String", "UPDATE_RELEASE_TAG", "\"build-terbaru\"")
+        buildConfigField("String", "UPDATE_ASSET_NAME", "\"KharuiMuse.apk\"")
+        buildConfigField(
+            "String",
+            "UPDATE_RELEASE_URL",
+            "\"https://github.com/FHAICAL/kharuimuse/releases/tag/build-terbaru\"",
+        )
+    }
+
+    signingConfigs {
+        if (hasStableSigning) {
+            create("stable") {
+                storeFile = file(stableKeystorePath!!)
+                storePassword = stableKeystorePassword
+                keyAlias = stableKeyAlias
+                keyPassword = stableKeyPassword
+                enableV1Signing = false
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (hasStableSigning) {
+                signingConfig = signingConfigs.getByName("stable")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+        // APK migrasi berdampingan dengan instalasi lama yang signing key-nya
+        // sudah tidak tersedia. Package berbeda => data/sesi terpisah dan
+        // pengguna login ulang; aplikasi lama tidak disentuh.
+        create("sidebyside") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".v22"
+            manifestPlaceholders["appLabel"] = "KharuiMuse 2.2"
+            buildConfigField("String", "UPDATE_RELEASE_TAG", "\"build-sidebyside\"")
+            buildConfigField(
+                "String",
+                "UPDATE_ASSET_NAME",
+                "\"KharuiMuse-2.2.1-sidebyside.apk\"",
+            )
+            buildConfigField(
+                "String",
+                "UPDATE_RELEASE_URL",
+                "\"https://github.com/FHAICAL/kharuimuse/releases/tag/build-sidebyside\"",
+            )
+            if (hasStableSigning) {
+                signingConfig = signingConfigs.getByName("stable")
+            }
         }
     }
     compileOptions {

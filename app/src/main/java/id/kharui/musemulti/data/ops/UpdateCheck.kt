@@ -1,5 +1,7 @@
 package id.kharui.musemulti.data.ops
 
+import id.kharui.musemulti.BuildConfig
+
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
@@ -28,9 +30,11 @@ data class ReleaseInfo(
  */
 object UpdateChecker {
 
-    private const val LATEST_BUILD_URL =
-        "https://api.github.com/repos/FHAICAL/kharuimuse/releases/tags/build-terbaru"
-    private const val ASSET_NAME = "KharuiMuse.apk"
+    val RELEASE_PAGE_URL: String = BuildConfig.UPDATE_RELEASE_URL
+    private val LATEST_BUILD_URL =
+        "https://api.github.com/repos/FHAICAL/kharuimuse/releases/tags/" +
+            BuildConfig.UPDATE_RELEASE_TAG
+    private val ASSET_NAME = BuildConfig.UPDATE_ASSET_NAME
     private const val TIMEOUT_MS = 10_000
     private const val MAX_BODY_BYTES = 1_048_576
 
