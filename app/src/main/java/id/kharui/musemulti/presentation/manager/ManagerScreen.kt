@@ -280,7 +280,7 @@ fun ManagerScreen(
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 112.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item {
@@ -495,7 +495,7 @@ fun ManagerScreen(
                 )
             }
 
-            item { Spacer(Modifier.height(72.dp)) }
+            item { Spacer(Modifier.height(8.dp)) }
         }
     }
 
@@ -909,10 +909,10 @@ private fun RouteCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onImport) { Text("Impor .conf") }
-                OutlinedButton(onClick = onLeakTest) { Text("Tes kebocoran") }
+                OutlinedButton(onClick = onImport, modifier = Modifier.weight(1f)) { Text("Impor .conf", maxLines = 1) }
+                OutlinedButton(onClick = onLeakTest, modifier = Modifier.weight(1f)) { Text("Tes kebocoran", maxLines = 1) }
                 if (routeStatus == RouteStatus.FAILED) {
-                    Button(onClick = onRetry) { Text("Coba lagi") }
+                    Button(onClick = onRetry, modifier = Modifier.weight(1f)) { Text("Coba lagi", maxLines = 1) }
                 }
             }
             profiles.forEach { profile ->
@@ -1011,13 +1011,27 @@ private fun PrivacyCard(
 
 @Composable
 private fun ModeRow(label: String, mode: IsolationMode, onChange: (IsolationMode) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(label, Modifier.width(76.dp))
-        IsolationMode.entries.forEach { entry ->
-            if (entry == mode) {
-                Button(onClick = { onChange(entry) }) { Text(entry.name) }
-            } else {
-                OutlinedButton(onClick = { onChange(entry) }) { Text(entry.name) }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            IsolationMode.entries.forEach { entry ->
+                val buttonModifier = Modifier.weight(1f).height(48.dp)
+                if (entry == mode) {
+                    Button(
+                        onClick = { onChange(entry) },
+                        modifier = buttonModifier,
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                    ) { Text(entry.name, maxLines = 1) }
+                } else {
+                    OutlinedButton(
+                        onClick = { onChange(entry) },
+                        modifier = buttonModifier,
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                    ) { Text(entry.name, maxLines = 1) }
+                }
             }
         }
     }
@@ -1082,21 +1096,21 @@ private fun OperationsCard(
             SettingSwitch("Cek pembaruan otomatis", settings.updateAutoCheck, onUpdateAutoCheck)
             SettingSwitch("Notifikasi pembaruan", settings.updateNotifications, onUpdateNotifications)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onCheckUpdate) { Text("Cek update") }
-                OutlinedButton(onClick = onSkipUpdate) { Text("Lewati build") }
-                OutlinedButton(onClick = onOpenRelease) { Text("GitHub") }
+                OutlinedButton(onClick = onCheckUpdate, modifier = Modifier.weight(1f)) { Text("Cek update", maxLines = 1) }
+                OutlinedButton(onClick = onSkipUpdate, modifier = Modifier.weight(1f)) { Text("Lewati build", maxLines = 1) }
+                OutlinedButton(onClick = onOpenRelease, modifier = Modifier.weight(1f)) { Text("GitHub", maxLines = 1) }
             }
             OutlinedButton(onClick = onDiagnostics) { Text("Diagnostik teredaksi") }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onSetPin) {
+                OutlinedButton(onClick = onSetPin, modifier = Modifier.weight(1f)) {
                     Text(if (appLockEnabled) "Ganti PIN" else "Atur PIN")
                 }
-                if (appLockEnabled) OutlinedButton(onClick = onDisablePin) { Text("Matikan kunci") }
+                if (appLockEnabled) OutlinedButton(onClick = onDisablePin, modifier = Modifier.weight(1f)) { Text("Matikan kunci", maxLines = 1) }
             }
             SettingSwitch("Buka kunci dengan biometrik", biometricEnabled, onBiometric)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onExportBackup) { Text("Backup") }
-                OutlinedButton(onClick = onImportBackup) { Text("Pulihkan") }
+                OutlinedButton(onClick = onExportBackup, modifier = Modifier.weight(1f)) { Text("Backup", maxLines = 1) }
+                OutlinedButton(onClick = onImportBackup, modifier = Modifier.weight(1f)) { Text("Pulihkan", maxLines = 1) }
             }
         }
     }
