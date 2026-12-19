@@ -67,8 +67,9 @@ class AccountRepositoryImpl(
             slot = slot,
             alias = alias.ifBlank { SlotConstraints.defaultAlias(slot) },
             createdAt = System.currentTimeMillis(),
+            sortOrder = (current.maxOfOrNull { it.sortOrder } ?: 0) + 10,
         )
-        val updated = (current + account).sortedBy { it.slot }
+        val updated = (current + account).sortedWith(compareBy<Account> { it.sortOrder }.thenBy { it.slot })
         dataSource.save(updated)
         _accounts.value = updated
         _loadError.value = null
@@ -105,6 +106,30 @@ class AccountRepositoryImpl(
             // manager tidak boleh menyentuh data directory proses slot. Cukup
             // tandai; proses slot yang akan me-wipe datanya sendiri saat start.
             dataSource.requestWipe(slot)
+        }
+    }
+
+    override suspend fun moveAccount(slot: Int, direction: Int) {
+        mutex.withLock {
+            val current = runCatching { dataSource.load() }.getOrNull() ?: return@withLock
+            val index = current.indexOfFirst { it.slot == slot }
+            val target = index + direction
+            if (index < 0 || target !in current.indices) return@withLock
+            val reordered = current.toMutableList()
+            val moved = reordered.removeAt(index)
+            reordered.add(target, moved)
+            val normalized = reordered.mapIndexed { i, account -> account.copy(sortOrder = (i + 1) * 10) }
+            dataSource.save(normalized)
+            _accounts.value = normalized
+        }
+    }
+
+    override suspend fun setSleeping(slot: Int, sleeping: Boolean) {
+        mutex.withLock {
+            val current = runCatching { dataSource.load() }.getOrNull() ?: return@withLock
+            val updated = current.map { if (it.slot == slot) it.copy(sleeping = sleeping) else it }
+            dataSource.save(updated)
+            _accounts.value = updated
         }
     }
 

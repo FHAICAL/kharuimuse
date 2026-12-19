@@ -113,7 +113,7 @@ gradle wrapper --gradle-version 8.9   # sekali saja, menghasilkan gradlew + wrap
 - Isolasi per slot: 10 activity sesi, masing-masing `android:process=":slotN"` + `launchMode="singleTask"`; `WebView.setDataDirectorySuffix("slotN")` diterapkan **tepat sekali per proses** dengan guard + try/catch (perbaikan crash v0.1).
 - Hapus akun → flag wipe untuk slot; saat sesi slot itu dimulai dengan flag wipe: cookie dibersihkan (`CookieManager.removeAllCookies` + flush), `WebStorage.deleteAllData`, cache/history/form data dibersihkan, flag dihapus (wipe hanya sekali).
 - Sesi WebView memuat `https://muse.ai` dengan JavaScript, DOM storage, dan database aktif; zoom mati; navigasi http/https tetap di dalam WebView; skema `intent://` diteruskan ke Intent eksternal; tombol Back = WebView `goBack` dulu; bar atas berisi alias + tombol Ganti Akun (keluar sesi) + Reload + menu (Beranda, Hapus Data Sesi).
-- Unduhan: http/https lewat `DownloadManager` ke folder Downloads dengan header Cookie sesi + User-Agent dan nama file dari `URLUtil.guessFileName`; `blob:`/`data:` lewat JavaScript (fetch → FileReader base64) ke jembatan `KharuiDL`, disimpan via MediaStore Downloads (API 29+) atau folder Downloads publik lama (API 26–28, izin `WRITE_EXTERNAL_STORAGE` maxSdk 28); nama file disanitasi dengan nama cadangan bertimestamp + ekstensi dari MIME bila nama asli kosong.
+- Unduhan lama: http/https lewat downloader sistem ke folder Downloads dengan header Cookie sesi + User-Agent dan nama file dari `URLUtil.guessFileName`; `blob:`/`data:` lewat JavaScript (fetch → FileReader base64) ke jembatan `KharuiDL`, disimpan via MediaStore Downloads (API 29+) atau folder Downloads publik lama (API 26–28, izin `WRITE_EXTERNAL_STORAGE` maxSdk 28); nama file disanitasi dengan nama cadangan bertimestamp + ekstensi dari MIME bila nama asli kosong.
 - Layar manager (proses default) tidak pernah membuat WebView — invarian yang menjaga skema isolasi.
 
 ## 6. Sengaja BELUM termasuk (sama seperti Fase 1 versi lama)
@@ -135,3 +135,37 @@ setup-gradle, tanpa wrapper jar) dan mengunggah hasilnya sebagai artefak
 **KharuiMuse-debug-apk** (`app-debug.apk`, ter-sign debug key — bisa
 langsung diinstal untuk pengujian). Ikon launcher berupa adaptive icon
 vektor (bukan PNG) agar seluruh repo berisi berkas teks.
+
+---
+
+## v2.2 — Upgrade berdasarkan pola Muse Deck
+
+Versi 2.2 (`versionCode 15`) mempertahankan fondasi KharuiMuse: 50 slot,
+proses `:slotN`, data directory WebView terpisah, dan layar sesi native View.
+Upgrade dari v1.8 memakai registry yang sama dengan field baru opsional,
+sehingga daftar akun dan sesi WebView tidak dimigrasi ke profil baru.
+
+Fitur yang ditambahkan:
+
+- **Privasi halaman**: timezone/bahasa Auto/Custom/System, geolocation dan
+  WebRTC diblokir, izin mikrofon/kamera per akun/host.
+- **Status akun**: sudah/belum login dan terakhir aktif, tanpa membaca isi
+  chat dan tanpa angka kuota karangan.
+- **WireGuard global**: impor `.conf` full-tunnel dengan parser ketat, config
+  terenkripsi Android KeyStore, satu IP keluar untuk semua akun, bukti IP
+  berubah, monitor tunnel, leak test, dan fail-closed antar-proses.
+- **Unduhan dalam aplikasi**: HTTP tidak lagi memakai DownloadManager sistem,
+  sehingga unduhan tetap berada di rute aplikasi; tekan-lama media, riwayat
+  unduhan, nama file asli, dan folder Pictures/Movies/Downloads/KharuiMuse.
+- **Kenyamanan akun**: email autofill terenkripsi tanpa password, urutan akun,
+  dan tidur/bangun akun tanpa menghapus sesi.
+- **Operasional**: diagnostik teredaksi, cek update manual/opt-in, notifikasi
+  event VPN opt-in, kunci PIN/biometrik, dan backup metadata terenkripsi
+  passphrase tanpa cookie sesi atau isi `.conf`.
+
+Yang sengaja tidak ada: group chat, broadcast, auto-approve, scraping kuota,
+impor cookie, routing per akun, dan VLESS/SSH.
+
+Catatan verifikasi: build dan unit test source disiapkan untuk GitHub Actions.
+VPN nyata, consent Android, login, dan isolasi dua akun tetap harus diuji di
+perangkat dengan file `.conf` pengguna.

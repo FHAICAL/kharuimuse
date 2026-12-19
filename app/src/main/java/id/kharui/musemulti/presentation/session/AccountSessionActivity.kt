@@ -2,128 +2,185 @@ package id.kharui.musemulti.presentation.session
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.AlertDialog
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.ScriptHandler
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import id.kharui.musemulti.KharuiMuseApp
+import id.kharui.musemulti.data.local.RouteStateStore
+import id.kharui.musemulti.data.ops.AppNotifications
+import id.kharui.musemulti.domain.model.RouteState
+import id.kharui.musemulti.domain.model.RouteStatus
 import id.kharui.musemulti.presentation.session.download.BlobDownloadBridge
+import id.kharui.musemulti.presentation.session.download.InAppDownloader
 import id.kharui.musemulti.presentation.session.download.SessionDownloads
+import java.io.ByteArrayInputStream
+import java.util.concurrent.Executors
 
 /**
- * Satu sesi akun Muse. Kelas abstrak ini diwarisi 10 activity slot konkret;
- * setiap slot berjalan di proses Android-nya sendiri (:slotN, lihat manifest)
- * dengan data directory WebView "slotN" — itulah isolasi antar-akun.
- *
- * MENGAPA tampilan native (bukan Compose): v1.0–v1.3 menanam WebView lewat
- * AndroidView Compose. Bukti perangkat (Diagnostik v1.2/v1.3): dokumen
- * muse.ai selesai dimuat penuh (isi 94rb karakter, readyState complete,
- * tanpa error JS fatal) dan halaman uji statis tampil normal, tetapi
- * muse.ai hanya menggambar kosong/acak sesekali. Semua pembungkus Muse
- * yang terbukti jalan (termasuk versi Java aplikasi ini dan MusK) menanam
- * WebView di layout View klasik. Sejak v1.4 layar sesi memakai layout
- * native; Compose tetap dipakai di layar manager (proses utama).
- *
- * Urutan onCreate yang TIDAK boleh diubah:
- * 1) Pasang suffix data directory (sekali per proses, lihat
- *    [WebViewDataDirectory]) — sebelum WebView apa pun dibuat.
- * 2) Bila ada flag wipe untuk slot ini, bersihkan cookie/storage dulu.
- * 3) Bangun layout, lalu buat WebView dan muat HOME_URL.
+ * Sesi satu akun pada proses :slotN dengan data directory WebView sendiri.
+ * Layar tetap native View karena WebView Compose terbukti blank untuk muse.ai.
  */
 abstract class AccountSessionActivity : ComponentActivity() {
-
-    /** Nomor slot 1..50, ditentukan subclass. */
     protected abstract val slot: Int
 
+    private val handler = Handler(Looper.getMainLooper())
+    private val io = Executors.newCachedThreadPool()
     private var webView: WebView? = null
+    private var popupWebView: WebView? = null
+    private var popupDialog: AlertDialog? = null
     private lateinit var blobBridge: BlobDownloadBridge
+    private lateinit var routeIndicator: TextView
+    private lateinit var blockedOverlay: LinearLayout
+    private lateinit var blockedMessage: TextView
+    private var privacyHandler: ScriptHandler? = null
+    private var popupPrivacyHandler: ScriptHandler? = null
+    private var lastPrivacyScript: String? = null
+
+    @Volatile private var routeState: RouteState = RouteState()
+    @Volatile private var unlocked: Boolean = true
+    @Volatile private var pageLoadedOnce: Boolean = false
+    @Volatile private var reloadWhenUnblocked: Boolean = false
+    @Volatile private var shareNextDownload: Boolean = false
+    private var sleepRequested: Boolean = false
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingPermissionRequest: PermissionRequest? = null
+    private var pendingPermissionResources: Array<String> = emptyArray()
+    private var lastTouchAt: Long = 0L
+
+    private val routeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            refreshRouteState(fromBroadcast = true)
+        }
+    }
+
+    private val container get() = (application as KharuiMuseApp).container
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // 1) Suffix data directory: statement pertama, sebelum super & WebView.
         WebViewDataDirectory.applyOnce(slot)
-
         super.onCreate(savedInstanceState)
 
-        val app = application as KharuiMuseApp
-        val dataSource = app.container.registryDataSource
-        val alias = dataSource.aliasFor(slot)
+        val alias = container.registryDataSource.aliasFor(slot)
+        routeState = container.routeStateStore.effectiveForSession()
+        unlocked = !container.appLockStore.isEnabled()
+        blobBridge = BlobDownloadBridge(
+            context = this,
+            slot = slot,
+            canDownload = { unlocked && !routeState.blocked && AccountEmail.isMuseHost(hostOf(webView?.url)) },
+            onResult = { message ->
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                if (shareNextDownload && message.startsWith("Unduhan selesai")) {
+                    shareNextDownload = false
+                    shareLatestDownload()
+                }
+            },
+        )
 
-        blobBridge = BlobDownloadBridge(this) { message ->
-            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-        }
+        val wipe = container.registryDataSource.hasWipeFlag(slot)
+        if (wipe) clearSessionData()
+        touchAccount(force = true)
 
-        // 2) Semantik wipe-once: flag dari penghapusan akun di manager.
-        val wipe = dataSource.hasWipeFlag(slot)
-        if (wipe) {
-            clearSessionData()
-        }
-
-        // Back: WebView mundur dulu, baru keluar sesi.
         onBackPressedDispatcher.addCallback(
             this,
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
-                    val view = webView
-                    if (view != null && view.canGoBack()) {
-                        view.goBack()
-                    } else {
-                        finish()
+                    val popup = popupWebView
+                    when {
+                        popup != null && popup.canGoBack() -> popup.goBack()
+                        popup != null -> closePopup()
+                        webView?.canGoBack() == true && !routeState.blocked -> webView?.goBack()
+                        else -> finish()
                     }
                 }
             },
         )
 
-        // 3) Layout native: bar atas ramping + WebView memenuhi sisa layar.
-        val root = LinearLayout(this).apply {
+        val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = ViewGroup.LayoutParams(
+            layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
             setBackgroundColor(Color.rgb(23, 23, 31))
         }
-        root.addView(buildTopBar(alias))
+        content.addView(buildTopBar(alias))
         val view = createWebView(wipe)
         view.layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             0,
             1f,
         )
-        root.addView(view)
-        // Android 15 menggambar edge-to-edge secara bawaan: tanpa ini bar
-        // atas tertutup status bar sistem (judul & "Ganti Akun" bertumpuk
-        // dengan jam/ikon sinyal — terlihat pada uji v1.4). Geser seluruh
-        // isi ke bawah status bar dan ke atas navigation bar.
+        content.addView(view)
+
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.rgb(23, 23, 31))
+            addView(content)
+        }
+        blockedOverlay = buildBlockedOverlay()
+        root.addView(
+            blockedOverlay,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             v.setPadding(0, bars.top, 0, bars.bottom)
             insets
         }
         setContentView(root)
+
+        ContextCompat.registerReceiver(
+            this,
+            routeReceiver,
+            IntentFilter(RouteStateStore.ACTION_ROUTE_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        applyRouteState(initial = true)
+        if (!unlocked) showPinDialog()
     }
 
-    /** Bar atas: nama akun (kiri), Ganti Akun, muat ulang, menu ⋮ (kanan). */
     private fun buildTopBar(alias: String): LinearLayout {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -132,28 +189,64 @@ abstract class AccountSessionActivity : ComponentActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             )
-            setPadding(dp(16), dp(10), dp(8), dp(10))
+            setPadding(dp(16), dp(8), dp(8), dp(8))
             setBackgroundColor(Color.rgb(23, 23, 31))
         }
-        val title = TextView(this).apply {
+        val titleColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        titleColumn.addView(TextView(this).apply {
             text = alias
             setTextColor(Color.WHITE)
             textSize = 17f
             maxLines = 1
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        routeIndicator = TextView(this).apply {
+            setTextColor(Color.rgb(199, 191, 255))
+            textSize = 11f
+            maxLines = 1
         }
-        bar.addView(title)
-        // Ganti Akun sebagai ikon saja (permintaan user 2026-12-02): simbol
-        // tukar ⇄, dengan deskripsi konten tetap "Ganti Akun".
+        titleColumn.addView(routeIndicator)
+        bar.addView(titleColumn)
         bar.addView(barButton("⇄") { finish() }.apply {
             textSize = 20f
             contentDescription = "Ganti Akun"
         })
-        bar.addView(barButton("↻") { webView?.reload() })
+        bar.addView(barButton("↻") {
+            if (canLoad()) webView?.reload() else toastBlocked()
+        })
         val menuButton = barButton("⋮") { }
         menuButton.setOnClickListener { showSessionMenu(menuButton) }
         bar.addView(menuButton)
         return bar
+    }
+
+    private fun buildBlockedOverlay(): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(28), dp(28), dp(28), dp(28))
+            setBackgroundColor(Color.rgb(23, 23, 31))
+            visibility = View.GONE
+            addView(TextView(this@AccountSessionActivity).apply {
+                text = "Trafik diblokir"
+                setTextColor(Color.WHITE)
+                textSize = 22f
+                gravity = Gravity.CENTER
+            })
+            blockedMessage = TextView(this@AccountSessionActivity).apply {
+                setTextColor(Color.rgb(210, 210, 220))
+                textSize = 15f
+                gravity = Gravity.CENTER
+                setPadding(0, dp(12), 0, dp(20))
+            }
+            addView(blockedMessage)
+            addView(Button(this@AccountSessionActivity).apply {
+                text = "Kembali ke pengelola"
+                setOnClickListener { finish() }
+            })
+        }
     }
 
     private fun barButton(label: String, onClick: () -> Unit): TextView {
@@ -170,23 +263,43 @@ abstract class AccountSessionActivity : ComponentActivity() {
         val menu = PopupMenu(this, anchor)
         menu.menu.add(0, MENU_HOME, 0, "Beranda")
         menu.menu.add(0, MENU_BROWSER, 1, "Buka di Browser")
-        menu.menu.add(0, MENU_CLEAR, 3, "Hapus Data Sesi")
+        menu.menu.add(0, MENU_MEDIA, 2, "Cabut izin mikrofon/kamera")
+        menu.menu.add(0, MENU_SLEEP, 3, "Tidurkan akun")
+        menu.menu.add(0, MENU_CLEAR, 4, "Hapus Data Sesi")
         menu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
-                MENU_HOME -> webView?.loadUrl(HOME_URL)
+                MENU_HOME -> if (canLoad()) webView?.loadUrl(HOME_URL) else toastBlocked()
                 MENU_BROWSER -> {
-                    val url = webView?.url ?: HOME_URL
-                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                    if (routeState.desiredOn) {
+                        Toast.makeText(
+                            this,
+                            "Browser sistem berada di luar VPN KharuiMuse, jadi tidak dibuka saat VPN diinginkan.",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    } else {
+                        val url = webView?.url ?: HOME_URL
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                    }
                 }
+                MENU_MEDIA -> {
+                    container.settingsDataSource.clearMediaDecisions(slot)
+                    Toast.makeText(this, "Izin media akun ini dicabut.", Toast.LENGTH_SHORT).show()
+                }
+                MENU_SLEEP -> sleepAccount()
                 MENU_CLEAR -> {
                     clearSessionData()
-                    webView?.apply {
-                        clearCache(true)
-                        clearHistory()
-                        clearFormData()
-                        loadUrl(HOME_URL)
+                    container.registryDataSource.updateAccount(slot) {
+                        it.copy(sessionStatus = AccountSessionStatus.SIGNED_OUT, lastActiveAt = System.currentTimeMillis())
                     }
-                    Toast.makeText(this, "Data sesi dihapus. Memuat ulang…", Toast.LENGTH_SHORT).show()
+                    if (canLoad()) {
+                        webView?.apply {
+                            clearCache(true)
+                            clearHistory()
+                            clearFormData()
+                            loadUrl(HOME_URL)
+                        }
+                    }
+                    Toast.makeText(this, "Data sesi dihapus.", Toast.LENGTH_SHORT).show()
                 }
             }
             true
@@ -194,144 +307,621 @@ abstract class AccountSessionActivity : ComponentActivity() {
         menu.show()
     }
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    private fun sleepAccount() {
+        sleepRequested = true
+        container.registryDataSource.updateAccount(slot) {
+            it.copy(sleeping = true, lastActiveAt = System.currentTimeMillis())
+        }
+        Toast.makeText(this, "Akun ditidurkan. Sesi tetap tersimpan.", Toast.LENGTH_SHORT).show()
+        finish()
+        handler.postDelayed({ android.os.Process.killProcess(android.os.Process.myPid()) }, 350L)
+    }
+
+    private fun showPinDialog() {
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            hint = "PIN"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("KharuiMuse terkunci")
+            .setMessage("Masukkan PIN untuk membuka sesi akun ini.")
+            .setView(input)
+            .setCancelable(false)
+            .setPositiveButton("Buka") { _, _ ->
+                if (container.appLockStore.verifyPin(input.text.toString())) {
+                    unlocked = true
+                    applyRouteState(initial = false)
+                } else {
+                    Toast.makeText(this, "PIN salah.", Toast.LENGTH_SHORT).show()
+                    showPinDialog()
+                }
+            }
+            .setNegativeButton("Kembali") { _, _ -> finish() }
+            .show()
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(wipe: Boolean): WebView {
         val view = WebView(this)
         webView = view
+        configureWebView(view, isPopup = false)
+        if (wipe) {
+            view.clearCache(true)
+            view.clearHistory()
+            view.clearFormData()
+            container.registryDataSource.clearWipeFlag(slot)
+        }
+        return view
+    }
 
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configureWebView(view: WebView, isPopup: Boolean) {
         with(view.settings) {
             javaScriptEnabled = true
             domStorageEnabled = true
             databaseEnabled = true
             setSupportZoom(false)
             builtInZoomControls = false
-            // Setelan persis resep pembungkus Muse yang terbukti jalan:
-            // tanpa jendela ganda, tanpa viewport lebar / mode overview
-            // (keduanya sempat ditambahkan di v1.1 dan membuat tata letak
-            // muse.ai sesekali tampil acak), konten campuran kompatibel.
-            setSupportMultipleWindows(false)
-            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(true)
+            javaScriptCanOpenWindowsAutomatically = true
             mediaPlaybackRequiresUserGesture = false
+            allowFileAccess = false
+            allowContentAccess = true
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            // Buang dua penanda WebView dari UA bawaan ("; wv" dan token
-            // "Version/x.y") agar muse.ai melayani halaman seperti Chrome.
+            setGeolocationEnabled(false)
             userAgentString = userAgentString
                 .replace("; wv)", ")")
                 .replace(Regex("""Version/\d+(\.\d+)*\s+"""), "")
         }
-
-        // Cookie pihak ketiga MATI secara bawaan di WebView (berbeda dari
-        // Chrome). Alur login/app Muse membutuhkannya.
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
         cookieManager.setAcceptThirdPartyCookies(view, true)
+        view.webViewClient = SessionWebViewClient(isPopup)
+        view.webChromeClient = SessionWebChromeClient(isPopup)
+        view.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            handleDownload(url, userAgent, contentDisposition, mimeType)
+        }
+        view.addJavascriptInterface(blobBridge, BRIDGE_NAME)
+        installPrivacyScript(view, isPopup)
+        installLongPress(view)
+    }
 
-        view.webViewClient = object : WebViewClient() {
-            // Pasang hook unduhan sedini mungkin di setiap dokumen: mencatat
-            // Blob sejak createObjectURL dipanggil halaman (lihat HOOK_JS).
-            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                super.onPageStarted(view, url, favicon)
-                view?.evaluateJavascript(HOOK_JS, null)
+    private fun currentPrivacyScript(): String {
+        val settings = container.settingsDataSource.load()
+        val profile = container.vpnProfileStore.list()
+            .firstOrNull { it.id == settings.selectedProfileId }
+            ?: container.vpnProfileStore.list().firstOrNull()
+        val effective = PrivacyIsolation.effective(
+            settings.isolation,
+            profile?.timeZone,
+            profile?.language,
+        )
+        return PrivacyIsolation.script(effective)
+    }
+
+    private fun installPrivacyScript(view: WebView, isPopup: Boolean) {
+        val script = currentPrivacyScript()
+        lastPrivacyScript = script
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            val handler = WebViewCompat.addDocumentStartJavaScript(view, script, setOf("*"))
+            if (isPopup) {
+                popupPrivacyHandler?.remove()
+                popupPrivacyHandler = handler
+            } else {
+                privacyHandler?.remove()
+                privacyHandler = handler
             }
+        }
+    }
 
-            override fun onPageFinished(view: WebView?, url: String?) {
-                super.onPageFinished(view, url)
-                // Idempoten (berjaga bila onPageStarted terlewat); SPA Muse
-                // jarang memicu ini lagi setelah muat awal.
-                view?.evaluateJavascript(HOOK_JS, null)
+    private fun refreshPrivacyScript(reload: Boolean) {
+        val script = currentPrivacyScript()
+        if (script == lastPrivacyScript) return
+        webView?.let { installPrivacyScript(it, isPopup = false) }
+        popupWebView?.let { installPrivacyScript(it, isPopup = true) }
+        if (reload && canLoad()) webView?.reload()
+    }
+
+    private inner class SessionWebViewClient(
+        private val isPopup: Boolean,
+    ) : WebViewClient() {
+        override fun shouldInterceptRequest(
+            view: WebView?,
+            request: WebResourceRequest?,
+        ): WebResourceResponse? {
+            refreshRouteStateCacheOnly()
+            if (!unlocked || routeState.blocked) {
+                return WebResourceResponse(
+                    "text/plain",
+                    "utf-8",
+                    503,
+                    "Blocked",
+                    emptyMap(),
+                    ByteArrayInputStream(ByteArray(0)),
+                )
             }
+            return null
+        }
 
-
-            // Varian String ini deprecated sejak API 30, tetapi tetap varian
-            // yang dipanggil WebView untuk navigasi biasa; perilakunya sama.
-            @Suppress("DEPRECATION")
-            override fun shouldOverrideUrlLoading(view: WebView, url: String?): Boolean {
-                if (url == null) return false
-                if (url.startsWith("http://") || url.startsWith("https://")) {
-                    // Muse / Meta / domain login (dan http[s] lain) tetap di
-                    // dalam WebView slot ini agar sesi tidak bocor ke browser.
-                    return false
-                }
-                if (url.startsWith("intent://")) {
-                    runCatching {
-                        startActivity(Intent.parseUri(url, Intent.URI_INTENT_SCHEME))
-                    }
-                    return true
-                }
-                runCatching {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                }
+        @Suppress("DEPRECATION")
+        override fun shouldOverrideUrlLoading(view: WebView, url: String?): Boolean {
+            if (url == null) return false
+            if (!canLoad()) {
+                toastBlocked()
                 return true
             }
+            if (url.startsWith("http://") || url.startsWith("https://")) return false
+            if (url.startsWith("intent://")) {
+                // Jangan lempar sesi ke aplikasi/browser luar.
+                return true
+            }
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            return true
+        }
 
-            // Diagnostik: kegagalan muat frame utama jangan diam saja —
-            // tampilkan pesan error jaringannya lewat Toast.
-            override fun onReceivedError(
-                view: WebView,
-                request: WebResourceRequest?,
-                error: WebResourceError?,
+        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+            super.onPageStarted(view, url, favicon)
+            if (!canLoad()) {
+                view?.stopLoading()
+                return
+            }
+            view?.evaluateJavascript(HOOK_JS, null)
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                view?.evaluateJavascript(currentPrivacyScript(), null)
+            }
+        }
+
+        override fun onPageFinished(view: WebView?, url: String?) {
+            super.onPageFinished(view, url)
+            if (view == null || !canLoad()) return
+            pageLoadedOnce = true
+            CookieManager.getInstance().flush()
+            view.evaluateJavascript(HOOK_JS, null)
+            touchAccount()
+            updateSessionStatusFromUrl(url)
+            schedulePageProbes(view)
+        }
+
+        override fun onReceivedError(
+            view: WebView,
+            request: WebResourceRequest?,
+            error: WebResourceError?,
+        ) {
+            super.onReceivedError(view, request, error)
+            if (request?.isForMainFrame == true && canLoad()) {
+                Toast.makeText(
+                    this@AccountSessionActivity,
+                    "Gagal memuat: ${error?.description ?: "kesalahan jaringan"}",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+    }
+
+    private inner class SessionWebChromeClient(
+        private val isPopup: Boolean,
+    ) : WebChromeClient() {
+        override fun onCreateWindow(
+            view: WebView?,
+            isDialog: Boolean,
+            isUserGesture: Boolean,
+            resultMsg: android.os.Message?,
+        ): Boolean {
+            if (!canLoad()) {
+                toastBlocked()
+                return false
+            }
+            val popup = WebView(this@AccountSessionActivity)
+            configureWebView(popup, isPopup = true)
+            popupWebView = popup
+            popupDialog = AlertDialog.Builder(this@AccountSessionActivity)
+                .setView(popup)
+                .setOnDismissListener { closePopup() }
+                .show()
+            val transport = resultMsg?.obj as? WebView.WebViewTransport
+            transport?.webView = popup
+            resultMsg?.sendToTarget()
+            return true
+        }
+
+        override fun onCloseWindow(window: WebView?) {
+            closePopup()
+            if (canLoad()) webView?.reload()
+        }
+
+        override fun onShowFileChooser(
+            webView: WebView?,
+            filePathCallback: ValueCallback<Array<Uri>>?,
+            fileChooserParams: FileChooserParams?,
+        ): Boolean {
+            this@AccountSessionActivity.filePathCallback?.onReceiveValue(null)
+            this@AccountSessionActivity.filePathCallback = filePathCallback
+            val intent = fileChooserParams?.createIntent()
+            if (intent == null) {
+                this@AccountSessionActivity.filePathCallback = null
+                return false
+            }
+            return runCatching {
+                @Suppress("DEPRECATION")
+                startActivityForResult(intent, REQUEST_FILE_CHOOSER)
+                true
+            }.getOrDefault(false)
+        }
+
+        override fun onGeolocationPermissionsShowPrompt(
+            origin: String?,
+            callback: GeolocationPermissions.Callback?,
+        ) {
+            callback?.invoke(origin, false, false)
+        }
+
+        override fun onPermissionRequest(request: PermissionRequest?) {
+            if (request == null) return
+            handleMediaPermission(request)
+        }
+
+        override fun onPermissionRequestCanceled(request: PermissionRequest?) {
+            if (pendingPermissionRequest == request) {
+                pendingPermissionRequest = null
+                pendingPermissionResources = emptyArray()
+            }
+        }
+    }
+
+    private fun closePopup() {
+        popupDialog?.setOnDismissListener(null)
+        popupDialog?.dismiss()
+        popupDialog = null
+        popupPrivacyHandler?.remove()
+        popupPrivacyHandler = null
+        popupWebView?.destroy()
+        popupWebView = null
+    }
+
+    private fun handleMediaPermission(request: PermissionRequest) {
+        val host = request.origin?.host
+        val kinds = MediaPermissionPolicy.kindsForResources(request.resources)
+        if (kinds.isEmpty() || !canLoad()) {
+            request.deny()
+            return
+        }
+        val decisions = kinds.associateWith { kind ->
+            MediaPermissionPolicy.decide(
+                host,
+                kind,
+                container.settingsDataSource.mediaDecision(slot, host.orEmpty(), kind),
+            )
+        }
+        if (decisions.values.any { it == MediaAction.DENY_HOST || it == MediaAction.DENY_STORED }) {
+            request.deny()
+            return
+        }
+        val promptKinds = decisions.filterValues { it == MediaAction.PROMPT }.keys
+        if (promptKinds.isEmpty()) {
+            grantMediaIfRuntimeAllowed(request, request.resources)
+            return
+        }
+        val label = promptKinds.joinToString(" dan ") {
+            if (it == MediaKind.MICROPHONE) "mikrofon" else "kamera"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Izinkan $label?")
+            .setMessage("Halaman Muse pada akun ini meminta $label. Geolocation dan WebRTC tetap diblokir.")
+            .setPositiveButton("Sekali") { _, _ ->
+                grantMediaIfRuntimeAllowed(request, request.resources)
+            }
+            .setNeutralButton("Selalu untuk akun ini") { _, _ ->
+                promptKinds.forEach { kind ->
+                    container.settingsDataSource.setMediaDecision(
+                        slot,
+                        host.orEmpty(),
+                        kind,
+                        StoredMediaDecision.ALWAYS,
+                    )
+                }
+                grantMediaIfRuntimeAllowed(request, request.resources)
+            }
+            .setNegativeButton("Blokir") { _, _ ->
+                promptKinds.forEach { kind ->
+                    container.settingsDataSource.setMediaDecision(
+                        slot,
+                        host.orEmpty(),
+                        kind,
+                        StoredMediaDecision.BLOCKED,
+                    )
+                }
+                request.deny()
+            }
+            .setOnCancelListener { request.deny() }
+            .show()
+    }
+
+    private fun grantMediaIfRuntimeAllowed(request: PermissionRequest, resources: Array<String>) {
+        val kinds = MediaPermissionPolicy.kindsForResources(resources)
+        val needed = mutableListOf<String>()
+        if (MediaKind.MICROPHONE in kinds &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+        ) needed += Manifest.permission.RECORD_AUDIO
+        if (MediaKind.CAMERA in kinds &&
+            checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
+        ) needed += Manifest.permission.CAMERA
+        if (needed.isEmpty()) {
+            request.grant(resources)
+        } else {
+            pendingPermissionRequest = request
+            pendingPermissionResources = resources
+            requestPermissions(needed.toTypedArray(), REQUEST_MEDIA)
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_MEDIA) {
+            val request = pendingPermissionRequest
+            val resources = pendingPermissionResources
+            pendingPermissionRequest = null
+            pendingPermissionResources = emptyArray()
+            if (request != null && grantResults.isNotEmpty() &&
+                grantResults.all { it == PackageManager.PERMISSION_GRANTED }
             ) {
-                super.onReceivedError(view, request, error)
-                if (request?.isForMainFrame == true) {
+                request.grant(resources)
+            } else {
+                request?.deny()
+            }
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_FILE_CHOOSER) {
+            val result = if (resultCode == RESULT_OK) {
+                WebChromeClient.FileChooserParams.parseResult(resultCode, data)
+            } else null
+            filePathCallback?.onReceiveValue(result)
+            filePathCallback = null
+        }
+    }
+
+    private fun handleDownload(
+        url: String?,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimeType: String?,
+    ) {
+        if (url == null) return
+        if (!canLoad()) {
+            toastBlocked()
+            return
+        }
+        when {
+            url.startsWith("blob:") || url.startsWith("data:") -> {
+                if (Build.VERSION.SDK_INT < 29 && !blobBridge.hasLegacyStoragePermission()) {
+                    requestPermissions(
+                        arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                        REQUEST_STORAGE,
+                    )
+                }
+                webView?.evaluateJavascript(SessionDownloads.buildBlobFetchJs(url, mimeType), null)
+            }
+            url.startsWith("http://") || url.startsWith("https://") -> {
+                downloadHttp(url, userAgent, contentDisposition, mimeType, shareAfter = shareNextDownload)
+                shareNextDownload = false
+            }
+            else -> Toast.makeText(this, "Unduhan tidak didukung untuk URL ini.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun downloadHttp(
+        url: String,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimeType: String?,
+        shareAfter: Boolean,
+    ) {
+        Toast.makeText(this, "Mengunduh…", Toast.LENGTH_SHORT).show()
+        val cookie = CookieManager.getInstance().getCookie(url)
+        io.execute {
+            try {
+                val result = InAppDownloader.download(
+                    context = applicationContext,
+                    url = url,
+                    userAgent = userAgent,
+                    contentDisposition = contentDisposition,
+                    mimeType = mimeType,
+                    cookieHeader = cookie,
+                    slot = slot,
+                )
+                AppNotifications.notifyDownload(applicationContext, result.fileName, result.uri, result.mime)
+                handler.post {
+                    Toast.makeText(this, "Unduhan selesai: ${result.fileName}", Toast.LENGTH_LONG).show()
+                    if (shareAfter) shareUri(result.uri, result.mime)
+                }
+            } catch (e: Exception) {
+                handler.post {
                     Toast.makeText(
-                        this@AccountSessionActivity,
-                        "Gagal memuat: ${error?.description ?: "kesalahan jaringan"}",
+                        this,
+                        "Unduhan gagal: ${e.message ?: "kesalahan tidak dikenal"}",
                         Toast.LENGTH_LONG,
                     ).show()
                 }
             }
         }
-        view.webChromeClient = WebChromeClient()
+    }
 
-        view.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-            when {
-                url == null -> Unit
-                url.startsWith("blob:") || url.startsWith("data:") -> {
-                    // Di API < 29 unduhan blob butuh izin tulis lama; minta dulu
-                    // agar pesan gagalnya tidak membingungkan.
-                    if (Build.VERSION.SDK_INT < 29 &&
-                        checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
-                        PackageManager.PERMISSION_GRANTED
-                    ) {
-                        requestPermissions(
-                            arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
-                            REQUEST_STORAGE,
-                        )
+    private fun installLongPress(view: WebView) {
+        view.setOnLongClickListener {
+            if (!canLoad()) return@setOnLongClickListener false
+            val hit = view.hitTestResult
+            val extra = hit.extra
+            val isMedia = hit.type == WebView.HitTestResult.IMAGE_TYPE ||
+                hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE ||
+                extra?.contains(".mp4", ignoreCase = true) == true ||
+                extra?.contains(".webm", ignoreCase = true) == true ||
+                extra?.contains(".mov", ignoreCase = true) == true
+            if (!isMedia || extra.isNullOrBlank()) return@setOnLongClickListener false
+            AlertDialog.Builder(this)
+                .setTitle("Media")
+                .setItems(arrayOf("Simpan ke HP", "Simpan lalu bagikan", "Batal")) { _, which ->
+                    when (which) {
+                        0 -> handleDownload(extra, view.settings.userAgentString, null, guessMime(extra))
+                        1 -> {
+                            shareNextDownload = true
+                            handleDownload(extra, view.settings.userAgentString, null, guessMime(extra))
+                        }
                     }
-                    view.evaluateJavascript(
-                        SessionDownloads.buildBlobFetchJs(url, mimeType),
-                        null,
-                    )
                 }
-                url.startsWith("http://") || url.startsWith("https://") -> {
-                    val name = SessionDownloads.enqueue(
-                        this, url, userAgent, contentDisposition, mimeType,
-                    )
-                    Toast.makeText(
-                        this,
-                        if (name != null) "Mengunduh $name …" else "Gagal memulai unduhan.",
-                        Toast.LENGTH_SHORT,
-                    ).show()
+                .show()
+            true
+        }
+    }
+
+    private fun guessMime(url: String): String? {
+        val lower = url.substringBefore('?').lowercase()
+        return when {
+            lower.endsWith(".png") -> "image/png"
+            lower.endsWith(".jpg") || lower.endsWith(".jpeg") -> "image/jpeg"
+            lower.endsWith(".gif") -> "image/gif"
+            lower.endsWith(".webp") -> "image/webp"
+            lower.endsWith(".mp4") -> "video/mp4"
+            lower.endsWith(".webm") -> "video/webm"
+            lower.endsWith(".mov") -> "video/quicktime"
+            else -> null
+        }
+    }
+
+    private fun shareLatestDownload() {
+        val latest = container.recentDownloadsStore.list().firstOrNull() ?: return
+        latest.uri?.let { shareUri(Uri.parse(it), latest.mime) }
+    }
+
+    private fun shareUri(uri: Uri, mime: String?) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = mime ?: "*/*"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching { startActivity(Intent.createChooser(intent, "Bagikan file")) }
+    }
+
+    private fun schedulePageProbes(view: WebView) {
+        handler.postDelayed({ if (canLoad()) maybeAutofillEmail(view) }, 900L)
+        handler.postDelayed({ if (canLoad()) probeSessionStatus(view) }, 1_200L)
+        handler.postDelayed({ if (canLoad()) probeSessionStatus(view) }, 3_500L)
+    }
+
+    private fun maybeAutofillEmail(view: WebView) {
+        val settings = container.settingsDataSource.load()
+        val email = container.emailStore.get(slot)
+        if (!AccountEmail.shouldAutofill(
+                host = hostOf(view.url),
+                email = email,
+                enabled = slot in settings.emailAutofillSlots,
+                blocked = routeState.blocked,
+            )
+        ) return
+        view.evaluateJavascript(AccountEmail.autofillScript(email), null)
+    }
+
+    private fun probeSessionStatus(view: WebView) {
+        if (!AccountEmail.isMuseHost(hostOf(view.url))) return
+        view.evaluateJavascript(SessionStatusDetector.probeScript()) { raw ->
+            val cleaned = raw?.trim()?.trim('"')?.replace("\\\"", "\"") ?: return@evaluateJavascript
+            val parts = cleaned.split(',')
+            if (parts.size != 4) return@evaluateJavascript
+            val status = SessionStatusDetector.fromSignals(
+                hasEmailInput = parts[0] == "1",
+                hasPasswordInput = parts[1] == "1",
+                hasSignInAction = parts[2] == "1",
+                hasComposer = parts[3] == "1",
+            )
+            if (status != AccountSessionStatus.UNKNOWN) {
+                container.registryDataSource.updateAccount(slot) {
+                    it.copy(sessionStatus = status, lastActiveAt = System.currentTimeMillis())
                 }
-                else -> Toast.makeText(this, "Unduhan tidak didukung untuk URL ini.", Toast.LENGTH_SHORT).show()
             }
         }
-        view.addJavascriptInterface(blobBridge, BRIDGE_NAME)
-
-        if (wipe) {
-            // WebView yang baru dibuat pun dibersihkan cache-nya, lalu flag
-            // dihapus: wipe hanya terjadi SATU kali.
-            view.clearCache(true)
-            view.clearHistory()
-            view.clearFormData()
-            (application as KharuiMuseApp).container.registryDataSource.clearWipeFlag(slot)
-        }
-
-        view.loadUrl(HOME_URL)
-        return view
     }
+
+    private fun updateSessionStatusFromUrl(url: String?) {
+        val status = SessionStatusDetector.fromUrl(url)
+        if (status != AccountSessionStatus.UNKNOWN) {
+            container.registryDataSource.updateAccount(slot) {
+                it.copy(sessionStatus = status, lastActiveAt = System.currentTimeMillis())
+            }
+        }
+    }
+
+    private fun touchAccount(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastTouchAt < 60_000L) return
+        lastTouchAt = now
+        container.registryDataSource.updateAccount(slot) {
+            it.copy(lastActiveAt = now, sleeping = false)
+        }
+    }
+
+    private fun refreshRouteStateCacheOnly() {
+        routeState = container.routeStateStore.effectiveForSession()
+    }
+
+    private fun refreshRouteState(fromBroadcast: Boolean) {
+        val previous = routeState
+        refreshRouteStateCacheOnly()
+        if (previous.blocked && !routeState.blocked) reloadWhenUnblocked = true
+        applyRouteState(initial = false)
+    }
+
+    private fun applyRouteState(initial: Boolean) {
+        routeIndicator.text = when (routeState.status) {
+            RouteStatus.DIRECT -> "Langsung • IP asli"
+            RouteStatus.CONNECTING -> "VPN menyambung • diblokir"
+            RouteStatus.CONNECTED -> "VPN terhubung • ${routeState.profileName ?: "profil aktif"}"
+            RouteStatus.FAILED -> "VPN gagal • diblokir"
+        }
+        if (!unlocked || routeState.blocked) {
+            blockedMessage.text = if (!unlocked) {
+                "Sesi terkunci."
+            } else {
+                routeState.message
+            }
+            blockedOverlay.visibility = View.VISIBLE
+            blockedOverlay.bringToFront()
+            webView?.stopLoading()
+            popupWebView?.stopLoading()
+            if (!initial) reloadWhenUnblocked = true
+            return
+        }
+        blockedOverlay.visibility = View.GONE
+        refreshPrivacyScript(reload = false)
+        val view = webView ?: return
+        if (!pageLoadedOnce || view.url == null) {
+            view.loadUrl(HOME_URL)
+        } else if (reloadWhenUnblocked) {
+            reloadWhenUnblocked = false
+            view.reload()
+        }
+    }
+
+    private fun canLoad(): Boolean {
+        refreshRouteStateCacheOnly()
+        return unlocked && !routeState.blocked
+    }
+
+    private fun toastBlocked() {
+        Toast.makeText(
+            this,
+            "Trafik diblokir sampai VPN terbukti terhubung.",
+            Toast.LENGTH_LONG,
+        ).show()
+    }
+
+    private fun hostOf(url: String?): String? = runCatching { Uri.parse(url).host }.getOrNull()
 
     private fun clearSessionData() {
         val cookies = CookieManager.getInstance()
@@ -340,32 +930,35 @@ abstract class AccountSessionActivity : ComponentActivity() {
         WebStorage.getInstance().deleteAllData()
     }
 
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
     override fun onPause() {
         super.onPause()
         webView?.onPause()
+        popupWebView?.onPause()
+        CookieManager.getInstance().flush()
     }
 
     override fun onResume() {
         super.onResume()
         webView?.onResume()
+        popupWebView?.onResume()
+        touchAccount()
+        refreshRouteState(fromBroadcast = false)
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(routeReceiver) }
+        handler.removeCallbacksAndMessages(null)
+        closePopup()
+        privacyHandler?.remove()
         webView?.destroy()
         webView = null
+        io.shutdownNow()
         super.onDestroy()
     }
 
     companion object {
-        /**
-         * Hook JS unduhan (pola yang sama dengan pembungkus Muse yang
-         * terbukti): halaman web mencabut (revoke) blob URL-nya segera
-         * setelah klik unduh, sehingga fetch ulang dari DownloadListener
-         * kalah balapan dan gagal "Failed to fetch" (terjadi di v1.5).
-         * Hook ini menyimpan referensi Blob sejak createObjectURL, menahan
-         * revoke untuk URL terdaftar (maks. 5 terakhir), dan mencatat nama
-         * berkas asli dari atribut download tautan yang diklik.
-         */
         private const val HOOK_JS = """
 (function(){
   if (window.__khHooked) return;
@@ -405,12 +998,15 @@ abstract class AccountSessionActivity : ComponentActivity() {
   }, true);
 })();
 """
-
         const val HOME_URL = "https://muse.ai"
         private const val BRIDGE_NAME = "KharuiDL"
         private const val REQUEST_STORAGE = 7
+        private const val REQUEST_MEDIA = 8
+        private const val REQUEST_FILE_CHOOSER = 9
         private const val MENU_HOME = 1
         private const val MENU_BROWSER = 2
-        private const val MENU_CLEAR = 4
+        private const val MENU_MEDIA = 3
+        private const val MENU_SLEEP = 4
+        private const val MENU_CLEAR = 5
     }
 }

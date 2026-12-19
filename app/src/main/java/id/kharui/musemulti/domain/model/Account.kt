@@ -1,17 +1,19 @@
 package id.kharui.musemulti.domain.model
 
+import id.kharui.musemulti.presentation.session.AccountSessionStatus
+
 /**
- * Satu akun Muse yang dikelola aplikasi.
- *
- * Hanya METADATA: nomor [slot], nama tampilan [alias], dan waktu pembuatan
- * [createdAt] (epoch millis). Password dan cookie sesi TIDAK PERNAH disimpan
- * di model/registry ini — cookie hidup di data directory WebView milik slot
- * yang bersangkutan, dikelola oleh Android.
+ * Metadata akun. Password, cookie, dan email tidak disimpan di registry ini;
+ * cookie hidup di data directory WebView slot, email autofill di vault terpisah.
  */
 data class Account(
     val slot: Int,
     val alias: String,
     val createdAt: Long,
+    val lastActiveAt: Long = 0L,
+    val sessionStatus: AccountSessionStatus = AccountSessionStatus.UNKNOWN,
+    val sortOrder: Int = slot * 10,
+    val sleeping: Boolean = false,
 ) {
     init {
         require(slot in SlotConstraints.FIRST..SlotConstraints.LAST) {
@@ -20,14 +22,11 @@ data class Account(
     }
 }
 
-/** Batasan slot: aplikasi mendukung hingga 50 akun (slot 1..50). */
 object SlotConstraints {
     const val FIRST = 1
     const val LAST = 50
     const val MAX_ACCOUNTS = 50
 
     fun isValid(slot: Int): Boolean = slot in FIRST..LAST
-
-    /** Nama default bila pengguna tidak mengisi alias. */
     fun defaultAlias(slot: Int): String = "Akun $slot"
 }

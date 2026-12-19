@@ -36,6 +36,7 @@ class ManagerViewModel(
     private val deleteAccount: DeleteAccountUseCase,
     private val loadError: kotlinx.coroutines.flow.Flow<String?>,
     private val refreshRegistry: suspend () -> Unit,
+    private val container: AppContainer? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ManagerScreenState())
@@ -148,6 +149,11 @@ class ManagerViewModel(
             }
             is ManagerDialog.Delete -> {
                 viewModelScope.launch {
+                    container?.emailStore?.delete(dialog.account.slot)
+                    container?.settingsDataSource?.clearMediaDecisions(dialog.account.slot)
+                    container?.settingsDataSource?.update {
+                        it.copy(emailAutofillSlots = it.emailAutofillSlots - dialog.account.slot)
+                    }
                     deleteAccount(dialog.account.slot)
                     _state.update {
                         it.copy(
@@ -168,6 +174,33 @@ class ManagerViewModel(
         viewModelScope.launch { refreshRegistry() }
     }
 
+    fun onMoveClicked(account: Account, direction: Int) {
+        viewModelScope.launch { container?.accountRepository?.moveAccount(account.slot, direction) }
+    }
+
+    fun onToggleSleepClicked(account: Account) {
+        viewModelScope.launch {
+            container?.accountRepository?.setSleeping(account.slot, !account.sleeping)
+            _state.update {
+                it.copy(
+                    snackbarMessage = if (account.sleeping) {
+                        "Akun \u201C${account.alias}\u201D dibangunkan."
+                    } else {
+                        "Akun \u201C${account.alias}\u201D ditidurkan. Sesi tetap tersimpan."
+                    },
+                )
+            }
+        }
+    }
+
+    fun refreshAccounts() {
+        viewModelScope.launch { refreshRegistry() }
+    }
+
+    fun showMessage(message: String) {
+        _state.update { it.copy(snackbarMessage = message) }
+    }
+
     fun onSnackbarShown() {
         _state.update { it.copy(snackbarMessage = null) }
     }
@@ -184,6 +217,7 @@ class ManagerViewModel(
                     deleteAccount = container.deleteAccount,
                     loadError = container.accountRepository.loadError,
                     refreshRegistry = { container.accountRepository.refresh() },
+                    container = container,
                 )
             }
         }

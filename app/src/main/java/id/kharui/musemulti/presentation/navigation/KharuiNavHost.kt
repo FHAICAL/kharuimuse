@@ -6,6 +6,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import id.kharui.musemulti.presentation.manager.ManagerScreen
+import id.kharui.musemulti.di.AppContainer
 import id.kharui.musemulti.presentation.manager.ManagerViewModel
 import id.kharui.musemulti.presentation.session.SessionLauncher
 
@@ -25,12 +26,14 @@ import id.kharui.musemulti.presentation.session.SessionLauncher
 fun KharuiNavHost(
     context: Context,
     managerViewModel: ManagerViewModel,
+    container: AppContainer,
 ) {
     val navController = rememberNavController()
     NavHost(navController = navController, startDestination = Routes.MANAGER) {
         composable(Routes.MANAGER) {
             ManagerScreen(
                 viewModel = managerViewModel,
+                container = container,
                 onOpenAccount = { slot ->
                     context.startActivity(SessionLauncher.intent(context, slot))
                 },
