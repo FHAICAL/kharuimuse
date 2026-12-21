@@ -42,6 +42,7 @@ class RouteController(
     @Volatile private var pendingProfile: VpnProfileMeta? = null
     @Volatile private var monitorGeneration: Long = -1L
     @Volatile private var lastDirectIp: String? = null
+    private val ipRiskCache = IpRiskCache()
 
     init {
         tunnel.onTunnelStateChanged = { tunnelState ->
@@ -180,6 +181,123 @@ class RouteController(
                 append(verdict)
             }
             handler.post { callback(text) }
+        }
+    }
+
+    /**
+     * Tes IP Risk untuk IP publik yang benar-benar dipakai aplikasi saat ini.
+     *
+     * Saat VPN diinginkan tetapi belum terbukti terhubung, fungsi ini tidak
+     * melakukan request apa pun. Ini menjaga fail-closed dan mencegah skor IP
+     * langsung ditampilkan seolah-olah skor IP VPN.
+     */
+    fun ipRiskTest(
+        forceRefresh: Boolean = false,
+        callback: (IpRiskTestResult) -> Unit,
+    ) {
+        executor.execute {
+            val startState = _state.value
+            if (startState.blocked) {
+                handler.post {
+                    callback(
+                        IpRiskTestResult.Failure(
+                            "Tes IP Risk ditahan: VPN diinginkan tetapi belum terbukti terhubung " +
+                                "(fail-closed). Hubungkan VPN dulu atau matikan VPN untuk menguji IP langsung.",
+                        ),
+                    )
+                }
+                return@execute
+            }
+
+            val routeLabel = if (startState.status == RouteStatus.CONNECTED) {
+                "IP VPN"
+            } else {
+                "IP langsung (VPN mati)"
+            }
+            val ip = IpProbe.fetchPublicIp()
+            if (ip == null) {
+                handler.post {
+                    callback(
+                        IpRiskTestResult.Failure(
+                            "IP publik saat ini tidak terdeteksi, jadi Tes IP Risk belum dijalankan.",
+                        ),
+                    )
+                }
+                return@execute
+            }
+
+            val afterProbeState = _state.value
+            if (afterProbeState.blocked ||
+                afterProbeState.status != startState.status ||
+                !RouteStateMachine.isCurrent(afterProbeState, startState.generation)
+            ) {
+                handler.post {
+                    callback(
+                        IpRiskTestResult.Failure(
+                            "Rute berubah selama IP diperiksa. Ulangi Tes IP Risk agar hasilnya tidak menyesatkan.",
+                        ),
+                    )
+                }
+                return@execute
+            }
+            if (startState.status == RouteStatus.CONNECTED &&
+                startState.ipBefore != null && ip == startState.ipBefore
+            ) {
+                handler.post {
+                    callback(
+                        IpRiskTestResult.Failure(
+                            "Peringatan kebocoran: IP terlihat sama dengan IP asli padahal VPN terhubung. " +
+                                "Tes IP Risk dihentikan; periksa tunnel sebelum memakai akun.",
+                        ),
+                    )
+                }
+                return@execute
+            }
+
+            val cached = ipRiskCache.get(
+                ip = ip,
+                forceRefresh = forceRefresh,
+                nowEpochMs = System.currentTimeMillis(),
+            )
+            if (cached != null) {
+                handler.post {
+                    callback(
+                        IpRiskTestResult.Success(
+                            report = cached.report,
+                            routeLabel = routeLabel,
+                            fromCache = true,
+                            refreshTooSoon = cached.refreshTooSoon,
+                        ),
+                    )
+                }
+                return@execute
+            }
+
+            val fetched = IpRiskClient.fetch(ip)
+            val endState = _state.value
+            if (endState.blocked ||
+                endState.status != startState.status ||
+                !RouteStateMachine.isCurrent(endState, startState.generation)
+            ) {
+                handler.post {
+                    callback(
+                        IpRiskTestResult.Failure(
+                            "Rute berubah selama Tes IP Risk berjalan. Hasil dibuang; ulangi tes pada rute yang stabil.",
+                            IpRiskClient.reportUrl(ip),
+                        ),
+                    )
+                }
+                return@execute
+            }
+
+            val result = when (fetched) {
+                is IpRiskTestResult.Success -> {
+                    ipRiskCache.put(fetched.report)
+                    fetched.copy(routeLabel = routeLabel, fromCache = false)
+                }
+                is IpRiskTestResult.Failure -> fetched
+            }
+            handler.post { callback(result) }
         }
     }
 

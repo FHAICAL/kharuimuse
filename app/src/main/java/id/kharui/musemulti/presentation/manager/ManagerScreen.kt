@@ -9,7 +9,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -62,6 +65,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import id.kharui.musemulti.BuildConfig
 import id.kharui.musemulti.di.AppContainer
@@ -73,6 +79,7 @@ import id.kharui.musemulti.data.ops.Diagnostics
 import id.kharui.musemulti.data.ops.ReleaseInfo
 import id.kharui.musemulti.data.ops.UpdateChecker
 import id.kharui.musemulti.data.ops.UpdateWorker
+import id.kharui.musemulti.data.route.IpRiskTestResult
 import id.kharui.musemulti.data.route.WgConfParser
 import id.kharui.musemulti.presentation.manager.components.AccountCard
 import id.kharui.musemulti.presentation.manager.components.EmptyState
@@ -126,6 +133,9 @@ fun ManagerScreen(
     var renameProfileInput by remember { mutableStateOf("") }
     var deleteProfile by remember { mutableStateOf<VpnProfileMeta?>(null) }
     var leakText by remember { mutableStateOf<String?>(null) }
+    var ipRiskLoading by remember { mutableStateOf(false) }
+    var ipRiskResult by remember { mutableStateOf<IpRiskTestResult?>(null) }
+    var ipRiskReportUrl by remember { mutableStateOf<String?>(null) }
     var emailAccount by remember { mutableStateOf<Account?>(null) }
     var emailInput by remember { mutableStateOf("") }
     var emailEnabled by remember { mutableStateOf(false) }
@@ -140,6 +150,21 @@ fun ManagerScreen(
 
     fun refresh() { refreshTick++ }
     fun message(text: String) = viewModel.showMessage(text)
+    fun runIpRiskTest(forceRefresh: Boolean = false) {
+        if (ipRiskLoading) return
+        val controller = routeController
+        if (controller == null) {
+            ipRiskResult = IpRiskTestResult.Failure(
+                "Tes IP Risk hanya tersedia di proses utama KharuiMuse.",
+            )
+            return
+        }
+        ipRiskLoading = true
+        controller.ipRiskTest(forceRefresh) { result ->
+            ipRiskLoading = false
+            ipRiskResult = result
+        }
+    }
 
     val consentLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -331,6 +356,10 @@ fun ManagerScreen(
                         leakText = "Memeriksa…"
                         routeController?.leakTest { leakText = it }
                     },
+                    ipRiskLoading = ipRiskLoading,
+                    ipRiskResult = ipRiskResult,
+                    onIpRiskTest = { forceRefresh -> runIpRiskTest(forceRefresh) },
+                    onOpenIpRiskReport = { url -> ipRiskReportUrl = url },
                 )
             }
 
@@ -646,6 +675,13 @@ fun ManagerScreen(
         )
     }
 
+    ipRiskReportUrl?.let { url ->
+        IpRiskReportDialog(
+            url = url,
+            onDismiss = { ipRiskReportUrl = null },
+        )
+    }
+
     emailAccount?.let { account ->
         AlertDialog(
             onDismissRequest = { emailAccount = null },
@@ -875,6 +911,10 @@ private fun RouteCard(
     onDeleteProfile: (VpnProfileMeta) -> Unit,
     onRetry: () -> Unit,
     onLeakTest: () -> Unit,
+    ipRiskLoading: Boolean,
+    ipRiskResult: IpRiskTestResult?,
+    onIpRiskTest: (Boolean) -> Unit,
+    onOpenIpRiskReport: (String) -> Unit,
 ) {
     val desiredOn = routeStatus != RouteStatus.DIRECT
     Card(
@@ -915,6 +955,59 @@ private fun RouteCard(
                     Button(onClick = onRetry, modifier = Modifier.weight(1f)) { Text("Coba lagi", maxLines = 1) }
                 }
             }
+            Button(
+                onClick = { onIpRiskTest(false) },
+                enabled = !ipRiskLoading,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (ipRiskLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.height(18.dp).width(18.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Menguji IP Risk…", maxLines = 1)
+                } else {
+                    Text("Tes IP Risk", maxLines = 1)
+                }
+            }
+            Text(
+                "Saat ditekan, IP publik yang sedang dipakai aplikasi dikirim ke iprisk.top " +
+                    "untuk dinilai. Tes tidak berjalan otomatis.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            when (val result = ipRiskResult) {
+                is IpRiskTestResult.Success -> IpRiskResultContent(
+                    result = result,
+                    loading = ipRiskLoading,
+                    onRefresh = { onIpRiskTest(true) },
+                    onOpenReport = { onOpenIpRiskReport(result.report.reportUrl) },
+                )
+                is IpRiskTestResult.Failure -> Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        result.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { onIpRiskTest(true) },
+                            enabled = !ipRiskLoading,
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Coba lagi", maxLines = 1) }
+                        if (result.reportUrl != null) {
+                            OutlinedButton(
+                                onClick = { onOpenIpRiskReport(result.reportUrl) },
+                                modifier = Modifier.weight(1f),
+                            ) { Text("Laporan lengkap", maxLines = 1) }
+                        }
+                    }
+                }
+                null -> Unit
+            }
             profiles.forEach { profile ->
                 var menu by remember(profile.id) { mutableStateOf(false) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -946,6 +1039,198 @@ private fun RouteCard(
                             })
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IpRiskResultContent(
+    result: IpRiskTestResult.Success,
+    loading: Boolean,
+    onRefresh: () -> Unit,
+    onOpenReport: () -> Unit,
+) {
+    val report = result.report
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        ),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        report.score.toString(),
+                        style = MaterialTheme.typography.displaySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        "/100",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(report.healthLabel, style = MaterialTheme.typography.titleMedium)
+                    report.verdict?.let {
+                        Text(it, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Text(
+                        "${result.routeLabel} • ${report.ip}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (result.fromCache) {
+                        Text(
+                            if (result.refreshTooSoon) {
+                                "Hasil cache; refresh dibatasi 60 detik agar tidak membebani IPRisk."
+                            } else {
+                                "Hasil cache terakhir untuk IP ini."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            IpRiskField("Tipe IP", report.ipType)
+            IpRiskField(
+                "Lokasi",
+                listOfNotNull(report.city, report.country)
+                    .distinct()
+                    .joinToString(", ")
+                    .ifBlank { null },
+            )
+            IpRiskField("ISP", report.isp)
+            IpRiskField("ASN", report.asn)
+            IpRiskField("Proxy/VPN", report.proxyVpn)
+            IpRiskField("Tipe proxy", report.proxyType)
+            IpRiskField("Datacenter", report.datacenter)
+            IpRiskField(
+                "Sinyal perhatian",
+                report.needsAttentionCount?.toString(),
+            )
+            IpRiskField(
+                "Pemeriksaan lolos",
+                report.passedChecksCount?.toString(),
+            )
+            IpRiskField(
+                "Cakupan sumber",
+                report.coverageSources?.let { "$it sumber" },
+            )
+            IpRiskField("Snapshot IPRisk", report.checkedAtText)
+
+            if (report.attentionSignals.isNotEmpty()) {
+                Text("Perlu perhatian", style = MaterialTheme.typography.titleSmall)
+                report.attentionSignals.forEach { signal ->
+                    Text("• $signal", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            if (report.isStale()) {
+                Text(
+                    "Peringatan: snapshot IPRisk sudah lebih dari 24 jam. " +
+                        "Skor dapat berubah setelah laporan diperbarui.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Text(
+                "Skor lebih tinggi berarti lebih sedikit sinyal risiko menurut IPRisk, " +
+                    "bukan jaminan diterima Muse atau layanan lain. IP VPN/datacenter " +
+                    "wajar mendapat skor lebih rendah.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onOpenReport,
+                    modifier = Modifier.weight(1f),
+                ) { Text("Laporan lengkap", maxLines = 1) }
+                OutlinedButton(
+                    onClick = onRefresh,
+                    enabled = !loading,
+                    modifier = Modifier.weight(1f),
+                ) { Text("Refresh", maxLines = 1) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IpRiskField(label: String, value: String?) {
+    if (value.isNullOrBlank()) return
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            label,
+            modifier = Modifier.weight(0.42f),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            value,
+            modifier = Modifier.weight(0.58f),
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+@Composable
+private fun IpRiskReportDialog(url: String, onDismiss: () -> Unit) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Card(
+            Modifier.fillMaxWidth().padding(12.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Laporan IPRisk", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Dibuka di dalam KharuiMuse berdasarkan IP hasil tes.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(onClick = onDismiss) { Text("Tutup") }
+                }
+                Box(Modifier.fillMaxWidth().height(560.dp)) {
+                    AndroidView(
+                        factory = { context ->
+                            WebView(context).apply {
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = false
+                                settings.allowFileAccess = false
+                                settings.allowContentAccess = false
+                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                webViewClient = object : WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                    ): Boolean {
+                                        val target = request?.url ?: return true
+                                        return !(target.scheme == "https" && target.host == "iprisk.top")
+                                    }
+                                }
+                                loadUrl(url)
+                            }
+                        },
+                        update = { webView ->
+                            if (webView.url != url) webView.loadUrl(url)
+                        },
+                        onRelease = { webView ->
+                            webView.stopLoading()
+                            webView.destroy()
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
             }
         }
