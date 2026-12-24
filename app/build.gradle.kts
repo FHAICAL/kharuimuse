@@ -12,8 +12,8 @@ android {
         applicationId = "id.kharui.musemulti"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "2.2.2"
+        versionCode = 18
+        versionName = "2.3.0"
     }
 
     buildTypes {
@@ -69,6 +69,7 @@ dependencies {
     implementation(libs.wireguard.tunnel)
     implementation(libs.androidx.biometric)
     implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.play.services.auth)
     coreLibraryDesugaring(libs.desugar.jdk.libs)
 
     testImplementation(libs.junit)

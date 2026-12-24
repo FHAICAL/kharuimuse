@@ -41,7 +41,7 @@ Clean Architecture + MVVM. Semua kode ditulis ulang; yang dipertahankan adalah
 - Tanpa Hilt dan tanpa Room — disengaja: aplikasi ini kecil, dependency sedikit, dan registry hanya menyimpan metadata; DI manual lewat `AppContainer` di `Application` membuat graf objek jelas tanpa codegen. Alasan yang sama untuk penyimpanan JSON file ketimbang database.
 
 **Navigasi (keputusan penting)**
-Layar sesi akun *tidak* menjadi destinasi NavController. Setiap sesi wajib berjalan di Activity pada proses Android-nya sendiri (`:slot1`…`:slot10`) demi isolasi data directory WebView, dan navigasi lintas-proses di Android selalu berupa peluncuran Intent Activity. Karena itu `KharuiNavHost` hanya berisi destinasi Manager, dan membuka sesi adalah *effect* Intent lewat `SessionLauncher` — bukan transisi NavController.
+Layar sesi akun *tidak* menjadi destinasi NavController. Setiap sesi wajib berjalan di Activity pada proses Android-nya sendiri (`:slot1`…`:slot50`) demi isolasi data directory WebView, dan navigasi lintas-proses di Android selalu berupa peluncuran Intent Activity. Navigasi dalam-proses (v2.3.0) memakai Bottom Navigation Material 3 — Beranda, Akun, Internet, Unduhan, Pengaturan, plus subhalaman Privasi di bawah Pengaturan — yang hidup di `ManagerRoot` sebagai root coordinator: semua state/dialog/launcher bersama berada di luar NavHost agar tidak hilang saat pindah menu, dan membuka sesi tetap *effect* Intent lewat `SessionLauncher`, bukan transisi NavController.
 
 ## 3. Struktur proyek
 
@@ -76,9 +76,12 @@ kharuimuse-compose/
             │   └── repository/AccountRepositoryImpl.kt
             └── presentation/
                 ├── theme/                # Color.kt, Theme.kt, Type.kt
-                ├── manager/              # ManagerScreen, ManagerViewModel, ManagerUiState
-                │   └── components/       # AccountCard, EmptyState
-                ├── navigation/           # KharuiNavHost (destinasi tunggal Manager)
+                ├── manager/              # ManagerRoot (coordinator), ManagerViewModel,
+                │   │                     # ManagerUiState, HomeSummary, MediaDecisions
+                │   ├── screens/          # Home/Accounts/Internet/Privacy/Downloads/Settings
+                │   └── components/       # AccountCard, RouteCard, PrivacyCard,
+                │                         # OperationsCard, dialog-dialog, EmptyState
+                ├── navigation/           # KharuiNavHost, KharuiDestination (route/tab)
                 └── session/              # AccountSessionActivity, SlotActivities (50 slot),
                     │                     # WebViewDataDirectory, SessionLauncher
                     └── download/         # SessionDownloads, BlobDownloadBridge
@@ -169,3 +172,50 @@ impor cookie, routing per akun, dan VLESS/SSH.
 Catatan verifikasi: build dan unit test source disiapkan untuk GitHub Actions.
 VPN nyata, consent Android, login, dan isolasi dua akun tetap harus diuji di
 perangkat dengan file `.conf` pengguna.
+
+## v2.3.0 — Refactor UI/navigasi (versionCode 18)
+
+Refactor tampilan saja; seluruh fitur dan logika v2.2.2 dipertahankan
+(50 akun, sesi native per slot, VPN WireGuard global fail-closed, privasi
+halaman, unduhan, kunci aplikasi, backup, pembaruan, notifikasi VPN):
+
+- **Bottom Navigation Material 3**: Beranda, Akun, Internet, Unduhan,
+  Pengaturan; Privasi menjadi subhalaman Pengaturan dengan tombol back
+  (tab Pengaturan tetap terpilih). TopAppBar konsisten per menu dan FAB
+  "Tambah Akun" hanya tampil di menu Akun.
+- **Beranda**: status VPN/profil/negara, IP publik yang sudah diketahui
+  (tanpa request baru), ringkasan akun + terakhir aktif, shortcut Akun/
+  Internet/Tes kebocoran/Tes IP Risk, dan peringatan fail-closed/direct.
+- **State tidak hilang saat pindah menu**: root coordinator memegang
+  state/dialog/launcher di luar NavHost; pola saveState/restoreState
+  memulihkan scroll dan draft privasi tiap menu.
+- **Izin mikrofon/kamera per akun** kini bisa dilihat, dibalik
+  (izinkan/blokir), dan dicabut dari menu akun, tanpa mengubah kebijakan
+  host yang sudah ada.
+- **Unduhan** menampilkan slot, waktu, lokasi, dan ukuran (bila provider
+  URI menyediakannya), dengan konfirmasi sebelum membersihkan riwayat.
+
+- **Sinkronisasi Google Drive**: profil VPN disinkronkan dari folder bernama
+  persis "KharuiMuse VPN" di Drive akun Google masing-masing pengguna
+  (tanpa akun/folder bawaan). Satu file `.conf` per server, sidecar JSON
+  opsional dengan basename sama (`name`/`country`/`timeZone`/`language`),
+  file lain diabaikan. Otorisasi memakai Google Identity
+  AuthorizationClient dengan scope `drive.readonly`; password Google tidak
+  pernah diminta aplikasi dan access token hanya hidup di memori. Bila
+  folder belum ada aplikasi menampilkan panduan membuatnya; bila lebih dari
+  satu folder bernama sama pengguna memilih. Profil hasil sinkronisasi
+  terikat binding akun+folder: mengganti akun/folder tidak mencampur atau
+  menghapus profil manual maupun profil Drive binding lain. Config aktif
+  yang berubah disambungkan ulang dengan bukti IP berubah dan rollback ke
+  config sebelumnya bila gagal; profil aktif yang dihapus menghentikan
+  tunnel tetap fail-closed. Sinkron otomatis saat aplikasi/menu Internet
+  dibuka dan berkala 6 jam (WorkManager) bila toggle aktif; background
+  tidak pernah memunculkan prompt consent.
+
+  Batas distribusi OAuth: `drive.readonly` adalah restricted scope.
+  Pemakaian pribadi/test user dapat berjalan selama aplikasi masih mode
+  Testing di Google Cloud; distribusi publik luas memerlukan verifikasi
+  OAuth Google (termasuk penilaian keamanan). Alternatif publik tanpa
+  verifikasi restricted scope adalah Google Picker + `drive.file`, tetapi
+  otomatisasinya lebih terbatas (pengguna memilih file/folder lewat
+  Picker dan akses hanya ke file yang dipilih/dibuat aplikasi).

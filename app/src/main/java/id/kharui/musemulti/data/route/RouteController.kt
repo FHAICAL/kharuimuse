@@ -40,6 +40,21 @@ class RouteController(
 
     @Volatile private var intentionalStop = false
     @Volatile private var pendingProfile: VpnProfileMeta? = null
+
+    /**
+     * Rollback config aktif yang sedang dicoba (mis. profil Drive berubah):
+     * config sebelumnya disimpan di memori saja agar bisa dipulihkan dan
+     * disambungkan ulang bila config baru gagal terbukti mengubah IP.
+     */
+    private data class RollbackState(
+        val previousMeta: VpnProfileMeta,
+        val previousConf: String,
+        val onResult: (Boolean) -> Unit,
+        /** True saat percobaan ini sendiri adalah reconnect config lama. */
+        val isRollbackAttempt: Boolean = false,
+    )
+
+    @Volatile private var pendingRollback: RollbackState? = null
     @Volatile private var monitorGeneration: Long = -1L
     @Volatile private var lastDirectIp: String? = null
     private val ipRiskCache = IpRiskCache()
@@ -103,11 +118,52 @@ class RouteController(
 
     fun onConsentResult(granted: Boolean) {
         val profile = pendingProfile
+        if (_state.value.status == RouteStatus.DIRECT && !settings.load().vpnDesiredOn) {
+            // Pengguna sudah mematikan VPN saat consent tertunda: jangan
+            // hidupkan lagi fail-closed; cukup pulihkan config lama bila ada.
+            pendingRollback?.let { rollback ->
+                pendingRollback = null
+                runCatching { profiles.add(rollback.previousMeta, rollback.previousConf) }
+                rollback.onResult(false)
+            }
+            return
+        }
         if (!granted || profile == null) {
+            pendingRollback?.let { rollback ->
+                pendingRollback = null
+                runCatching { profiles.add(rollback.previousMeta, rollback.previousConf) }
+                rollback.onResult(false)
+            }
             fail("Izin VPN ditolak. Trafik tetap diblokir. Coba lagi atau matikan VPN.")
             return
         }
         connect(profile)
+    }
+
+    /**
+     * Terapkan config baru untuk profil aktif (sudah ditulis ke store oleh
+     * pemanggil) lalu sambungkan ulang dan buktikan IP berubah. Bila config
+     * baru gagal, [previousConf]/[previousMeta] dipulihkan ke store dan
+     * disambungkan ulang; trafik tetap fail-closed selama proses ini.
+     * [onResult] true hanya bila config BARU terbukti terhubung.
+     *
+     * @return intent consent VPN yang harus diluncurkan UI, atau null.
+     */
+    fun applyUpdatedActiveProfile(
+        profile: VpnProfileMeta,
+        previousConf: String,
+        previousMeta: VpnProfileMeta,
+        onResult: (Boolean) -> Unit,
+    ): Intent? {
+        settings.update { it.copy(selectedProfileId = profile.id, vpnDesiredOn = true) }
+        pendingProfile = profile
+        pendingRollback = RollbackState(previousMeta, previousConf, onResult)
+        dispatch(RouteEvent.ConnectStart(profile.id, profile.name, lastDirectIp))
+        events.append("vpn_connect_start")
+        val consent = tunnel.prepareIntent()
+        if (consent != null) return consent
+        connect(profile)
+        return null
     }
 
     fun retry(): Intent? {
@@ -124,6 +180,11 @@ class RouteController(
     fun disconnect() {
         settings.update { it.copy(vpnDesiredOn = false) }
         pendingProfile = null
+        pendingRollback?.let { rollback ->
+            pendingRollback = null
+            runCatching { profiles.add(rollback.previousMeta, rollback.previousConf) }
+            rollback.onResult(false)
+        }
         monitorGeneration = -1L
         val generation = _state.value.generation + 1
         dispatch(RouteEvent.GoDirect(lastDirectIp))
@@ -314,6 +375,60 @@ class RouteController(
 
     private fun connect(profile: VpnProfileMeta) {
         val generation = _state.value.generation
+        // Rollback hanya untuk percobaan config baru profil yang sama.
+        val rollback = pendingRollback?.takeIf { it.previousMeta.id == profile.id }
+        if (rollback != null) pendingRollback = null
+        val settled = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        fun abandonRollback() {
+            // Generasi berubah (pengguna mematikan/mengganti rute di tengah
+            // percobaan): config baru belum terbukti, pulihkan config lama
+            // di store agar percobaan berikutnya memakai yang sudah terbukti.
+            if (rollback != null && settled.compareAndSet(false, true)) {
+                runCatching { profiles.add(rollback.previousMeta, rollback.previousConf) }
+                rollback.onResult(false)
+            }
+        }
+
+        fun failWithRollback(message: String) {
+            if (rollback == null || rollback.isRollbackAttempt ||
+                !settled.compareAndSet(false, true)
+            ) {
+                // Rollback sendiri gagal: config lama sudah dipulihkan di
+                // store, state tetap fail-closed, jangan coba berputar.
+                if (rollback != null && settled.compareAndSet(false, true)) {
+                    rollback.onResult(false)
+                    fail(
+                        "$message Config sebelumnya sudah dipulihkan di penyimpanan; " +
+                            "coba lagi atau matikan VPN.",
+                    )
+                } else {
+                    fail(message)
+                }
+                return
+            }
+            // Config baru gagal terbukti: pulihkan config sebelumnya dan
+            // sambungkan ulang. State tetap CONNECTING (fail-closed) selama
+            // rollback berjalan; hasil akhir dilaporkan lewat onResult.
+            runCatching { profiles.add(rollback.previousMeta, rollback.previousConf) }
+            events.append("vpn_rollback")
+            pendingProfile = rollback.previousMeta
+            pendingRollback = RollbackState(
+                previousMeta = rollback.previousMeta,
+                previousConf = rollback.previousConf,
+                onResult = { rollback.onResult(false) },
+                isRollbackAttempt = true,
+            )
+            dispatch(
+                RouteEvent.ConnectStart(
+                    rollback.previousMeta.id,
+                    rollback.previousMeta.name,
+                    lastDirectIp,
+                ),
+            )
+            connect(rollback.previousMeta)
+        }
+
         executor.execute {
             try {
                 if (!tunnel.isUp()) {
@@ -321,7 +436,10 @@ class RouteController(
                         if (lastDirectIp == null) lastDirectIp = IpProbe.fetchPublicIp(timeoutMs = 5_000)
                     }
                 }
-                if (!RouteStateMachine.isCurrent(_state.value, generation)) return@execute
+                if (!RouteStateMachine.isCurrent(_state.value, generation)) {
+                    abandonRollback()
+                    return@execute
+                }
                 val baseline = lastDirectIp
                     ?: throw WgConfException(
                         "IP asli belum terdeteksi, jadi perubahan IP tidak bisa dibuktikan. Trafik tetap diblokir.",
@@ -336,14 +454,20 @@ class RouteController(
                 intentionalStop = true
                 tunnel.stop()
                 intentionalStop = false
-                if (!RouteStateMachine.isCurrent(_state.value, generation)) return@execute
+                if (!RouteStateMachine.isCurrent(_state.value, generation)) {
+                    abandonRollback()
+                    return@execute
+                }
                 tunnel.start(runtimeConf)
 
                 val deadline = System.currentTimeMillis() + CONNECT_TIMEOUT_MS
                 var verifiedIp: String? = null
                 var lastSeenIp: String? = null
                 while (System.currentTimeMillis() < deadline) {
-                    if (!RouteStateMachine.isCurrent(_state.value, generation)) return@execute
+                    if (!RouteStateMachine.isCurrent(_state.value, generation)) {
+                        abandonRollback()
+                        return@execute
+                    }
                     val ip = IpProbe.fetchPublicIp(timeoutMs = 5_000)
                     if (ip != null) {
                         lastSeenIp = ip
@@ -355,7 +479,10 @@ class RouteController(
                     Thread.sleep(1_200L)
                 }
                 handler.post {
-                    if (!RouteStateMachine.isCurrent(_state.value, generation)) return@post
+                    if (!RouteStateMachine.isCurrent(_state.value, generation)) {
+                        abandonRollback()
+                        return@post
+                    }
                     if (verifiedIp != null) {
                         profiles.updateMeta(profile.copy(lastUsedAt = System.currentTimeMillis()))
                         dispatch(RouteEvent.ConnectOk(verifiedIp))
@@ -368,19 +495,26 @@ class RouteController(
                             )
                         }
                         startMonitor(generation)
+                        if (rollback != null && settled.compareAndSet(false, true)) {
+                            rollback.onResult(true)
+                        }
                     } else {
                         val message = if (lastSeenIp == baseline) {
                             "IP tidak berubah setelah tunnel naik. Trafik tetap diblokir. Periksa profil .conf."
                         } else {
                             "Tunnel naik tetapi IP publik tidak terverifikasi. Jaringan mungkin memblokir UDP. Trafik tetap diblokir."
                         }
-                        fail(message)
+                        failWithRollback(message)
                     }
                 }
             } catch (e: Exception) {
                 handler.post {
                     if (RouteStateMachine.isCurrent(_state.value, generation)) {
-                        fail(e.message ?: "VPN gagal menyambung. Trafik tetap diblokir.")
+                        failWithRollback(
+                            e.message ?: "VPN gagal menyambung. Trafik tetap diblokir.",
+                        )
+                    } else {
+                        abandonRollback()
                     }
                 }
             }

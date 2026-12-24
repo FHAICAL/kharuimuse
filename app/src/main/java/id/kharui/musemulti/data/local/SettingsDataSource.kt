@@ -21,6 +21,19 @@ data class AppSettings(
     val lastUpdateCheckAt: Long = 0L,
     val mediaDecisions: Map<String, StoredMediaDecision> = emptyMap(),
     val emailAutofillSlots: Set<Int> = emptySet(),
+    /** Sinkronisasi profil VPN dari folder Google Drive privat pengguna. */
+    val driveSyncEnabled: Boolean = false,
+    /** Email akun Google yang terakhir berhasil terhubung (bukan token). */
+    val driveAccountEmail: String? = null,
+    val driveLastSyncAt: Long = 0L,
+    /** Ringkasan hasil sinkronisasi terakhir, siap tampil. */
+    val driveLastSyncSummary: String? = null,
+    /** Token tidak tersedia di background; pengguna perlu menghubungkan ulang. */
+    val driveNeedsReconnect: Boolean = false,
+    /** Folder "KharuiMuse VPN" terpilih di akun terhubung. */
+    val driveFolderId: String? = null,
+    /** Binding aktif "email|folderId" untuk profil hasil sinkronisasi. */
+    val driveBindingId: String? = null,
 )
 
 /** Pengaturan non-rahasia dalam JSON atomik; aman dibaca proses manager dan slot. */
@@ -89,6 +102,13 @@ class SettingsDataSource(context: Context) {
             lastUpdateCheckAt = obj.optLong("lastUpdateCheckAt", 0L),
             mediaDecisions = media,
             emailAutofillSlots = emailSlots,
+            driveSyncEnabled = obj.optBoolean("driveSyncEnabled", false),
+            driveAccountEmail = obj.optString("driveAccountEmail").ifBlank { null },
+            driveLastSyncAt = obj.optLong("driveLastSyncAt", 0L),
+            driveLastSyncSummary = obj.optString("driveLastSyncSummary").ifBlank { null },
+            driveNeedsReconnect = obj.optBoolean("driveNeedsReconnect", false),
+            driveFolderId = obj.optString("driveFolderId").ifBlank { null },
+            driveBindingId = obj.optString("driveBindingId").ifBlank { null },
         )
     }
 
@@ -119,4 +139,11 @@ class SettingsDataSource(context: Context) {
             },
         )
         .put("emailAutofillSlots", JSONArray(settings.emailAutofillSlots.sorted()))
+        .put("driveSyncEnabled", settings.driveSyncEnabled)
+        .put("driveAccountEmail", settings.driveAccountEmail ?: "")
+        .put("driveLastSyncAt", settings.driveLastSyncAt)
+        .put("driveLastSyncSummary", settings.driveLastSyncSummary ?: "")
+        .put("driveNeedsReconnect", settings.driveNeedsReconnect)
+        .put("driveFolderId", settings.driveFolderId ?: "")
+        .put("driveBindingId", settings.driveBindingId ?: "")
 }

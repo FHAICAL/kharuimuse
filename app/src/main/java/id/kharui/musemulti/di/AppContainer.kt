@@ -12,6 +12,7 @@ import id.kharui.musemulti.data.local.VpnProfileStore
 import id.kharui.musemulti.data.ops.AppLockStore
 import id.kharui.musemulti.data.ops.BackupManager
 import id.kharui.musemulti.data.repository.AccountRepositoryImpl
+import id.kharui.musemulti.data.drive.DriveAuthManager
 import id.kharui.musemulti.data.route.RouteController
 import id.kharui.musemulti.domain.repository.AccountRepository
 import id.kharui.musemulti.domain.usecase.AddAccountUseCase
@@ -48,6 +49,13 @@ class AppContainer(context: Context) {
     val addAccount = AddAccountUseCase(accountRepository)
     val renameAccount = RenameAccountUseCase(accountRepository)
     val deleteAccount = DeleteAccountUseCase(accountRepository)
+
+    /** Otorisasi Google Drive hanya di proses manager; token hanya di memori. */
+    val driveAuthManager: DriveAuthManager? = if (isMainProcess) {
+        DriveAuthManager(appContext)
+    } else {
+        null
+    }
 
     val routeController: RouteController? = if (isMainProcess) {
         RouteController(

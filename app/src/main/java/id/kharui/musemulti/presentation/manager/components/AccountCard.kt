@@ -13,7 +13,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -47,6 +54,7 @@ fun AccountCard(
     onRename: (Account) -> Unit,
     onDelete: (Account) -> Unit,
     onEmail: (Account) -> Unit,
+    onMediaPermissions: (Account) -> Unit,
     onMove: (Account, Int) -> Unit,
     onToggleSleep: (Account) -> Unit,
     modifier: Modifier = Modifier,
@@ -132,25 +140,41 @@ fun AccountCard(
                     Icon(Icons.Filled.MoreVert, contentDescription = "Menu akun ${account.alias}")
                 }
                 DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                    DropdownMenuItem(text = { Text("Email autofill") }, onClick = {
-                        menuExpanded = false; onEmail(account)
-                    })
-                    DropdownMenuItem(text = { Text("Pindah lebih awal") }, onClick = {
-                        menuExpanded = false; onMove(account, -1)
-                    })
-                    DropdownMenuItem(text = { Text("Pindah lebih akhir") }, onClick = {
-                        menuExpanded = false; onMove(account, 1)
-                    })
+                    DropdownMenuItem(
+                        text = { Text("Email autofill") },
+                        leadingIcon = { Icon(Icons.Filled.Email, contentDescription = null) },
+                        onClick = { menuExpanded = false; onEmail(account) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Izin mikrofon & kamera") },
+                        leadingIcon = { Icon(Icons.Filled.Mic, contentDescription = null) },
+                        onClick = { menuExpanded = false; onMediaPermissions(account) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Pindah lebih awal") },
+                        leadingIcon = { Icon(Icons.Filled.ArrowUpward, contentDescription = null) },
+                        onClick = { menuExpanded = false; onMove(account, -1) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Pindah lebih akhir") },
+                        leadingIcon = { Icon(Icons.Filled.ArrowDownward, contentDescription = null) },
+                        onClick = { menuExpanded = false; onMove(account, 1) },
+                    )
                     DropdownMenuItem(
                         text = { Text(if (account.sleeping) "Bangunkan akun" else "Tidurkan akun") },
+                        leadingIcon = { Icon(Icons.Filled.Bedtime, contentDescription = null) },
                         onClick = { menuExpanded = false; onToggleSleep(account) },
                     )
-                    DropdownMenuItem(text = { Text("Ganti Nama") }, onClick = {
-                        menuExpanded = false; onRename(account)
-                    })
-                    DropdownMenuItem(text = { Text("Hapus Akun") }, onClick = {
-                        menuExpanded = false; onDelete(account)
-                    })
+                    DropdownMenuItem(
+                        text = { Text("Ganti Nama") },
+                        leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                        onClick = { menuExpanded = false; onRename(account) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Hapus Akun") },
+                        leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                        onClick = { menuExpanded = false; onDelete(account) },
+                    )
                 }
             }
             Icon(Icons.Filled.ChevronRight, contentDescription = null)

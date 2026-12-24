@@ -26,6 +26,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import id.kharui.musemulti.data.drive.DriveSyncWorker
 import id.kharui.musemulti.data.ops.UpdateWorker
 import id.kharui.musemulti.presentation.manager.ManagerViewModel
 import id.kharui.musemulti.presentation.navigation.KharuiNavHost
@@ -47,8 +48,12 @@ class MainActivity : FragmentActivity() {
         if (!routeInitialized) {
             routeInitialized = true
             app.container.routeController?.initialize()
-            if (app.container.settingsDataSource.load().updateAutoCheck) {
+            val currentSettings = app.container.settingsDataSource.load()
+            if (currentSettings.updateAutoCheck) {
                 UpdateWorker.schedule(this)
+            }
+            if (currentSettings.driveSyncEnabled) {
+                DriveSyncWorker.schedule(this)
             }
         }
         unlocked = !app.container.appLockStore.isEnabled()

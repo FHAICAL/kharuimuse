@@ -2,6 +2,7 @@ package id.kharui.musemulti.data.local
 
 import android.content.Context
 import id.kharui.musemulti.domain.model.VpnProfileMeta
+import id.kharui.musemulti.domain.model.VpnProfileSource
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -30,6 +31,18 @@ class VpnProfileStore(context: Context) {
                             endpoint = obj.optString("endpoint", ""),
                             createdAt = obj.optLong("createdAt", 0L),
                             lastUsedAt = obj.optLong("lastUsedAt", 0L),
+                            // Metadata lama (sebelum sinkronisasi Drive) tidak
+                            // punya field ini: perlakukan sebagai profil manual.
+                            source = runCatching {
+                                VpnProfileSource.valueOf(obj.optString("source"))
+                            }.getOrDefault(VpnProfileSource.MANUAL),
+                            driveFileId = obj.optString("driveFileId").ifBlank { null },
+                            driveModifiedTime = obj.optString("driveModifiedTime")
+                                .ifBlank { null },
+                            driveMd5Checksum = obj.optString("driveMd5Checksum")
+                                .ifBlank { null },
+                            driveBindingId = obj.optString("driveBindingId")
+                                .ifBlank { null },
                         ),
                     )
                 }

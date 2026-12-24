@@ -184,6 +184,12 @@ object RouteStateMachine {
  * @property createdAt epoch millis profil dibuat/diimpor.
  * @property lastUsedAt epoch millis terakhir dipakai, 0 bila belum pernah.
  */
+/** Asal profil VPN: diimpor manual oleh pengguna atau disinkronkan dari Google Drive. */
+enum class VpnProfileSource {
+    MANUAL,
+    DRIVE,
+}
+
 data class VpnProfileMeta(
     val id: String,
     val name: String,
@@ -193,4 +199,18 @@ data class VpnProfileMeta(
     val endpoint: String,
     val createdAt: Long,
     val lastUsedAt: Long = 0,
+    /** [VpnProfileSource.DRIVE] hanya untuk profil hasil sinkronisasi Drive. */
+    val source: VpnProfileSource = VpnProfileSource.MANUAL,
+    /** ID file .conf di Google Drive (hanya profil DRIVE); bukan secret. */
+    val driveFileId: String? = null,
+    /** modifiedTime RFC3339 file Drive saat terakhir disinkronkan. */
+    val driveModifiedTime: String? = null,
+    /** md5Checksum file Drive saat terakhir disinkronkan, bila tersedia. */
+    val driveMd5Checksum: String? = null,
+    /**
+     * Binding akun+folder Drive pemilik profil ini ("email|folderId").
+     * Rekonsiliasi hanya menyentuh profil DRIVE dari binding aktif, jadi
+     * mengganti akun/folder tidak mencampur atau menghapus profil lain.
+     */
+    val driveBindingId: String? = null,
 )

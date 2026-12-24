@@ -9,6 +9,7 @@ import id.kharui.musemulti.domain.model.IsolationMode
 import id.kharui.musemulti.domain.model.IsolationSettings
 import id.kharui.musemulti.domain.model.SlotConstraints
 import id.kharui.musemulti.domain.model.VpnProfileMeta
+import id.kharui.musemulti.domain.model.VpnProfileSource
 import id.kharui.musemulti.presentation.session.AccountEmail
 import id.kharui.musemulti.presentation.session.AccountSessionStatus
 import org.json.JSONArray
@@ -56,7 +57,14 @@ class BackupManager(
                                 .put("language", profile.language)
                                 .put("endpoint", profile.endpoint)
                                 .put("createdAt", profile.createdAt)
-                                .put("lastUsedAt", profile.lastUsedAt),
+                                .put("lastUsedAt", profile.lastUsedAt)
+                                // Metadata sumber Drive saja; isi .conf tetap
+                                // tidak pernah ikut backup.
+                                .put("source", profile.source.name)
+                                .put("driveFileId", profile.driveFileId ?: "")
+                                .put("driveModifiedTime", profile.driveModifiedTime ?: "")
+                                .put("driveMd5Checksum", profile.driveMd5Checksum ?: "")
+                                .put("driveBindingId", profile.driveBindingId ?: ""),
                         )
                     }
                 },
@@ -116,7 +124,7 @@ class BackupManager(
         val profileArray = plain.optJSONArray("profiles") ?: JSONArray()
         for (i in 0 until profileArray.length()) {
             val obj = profileArray.getJSONObject(i)
-            val meta = VpnProfileMeta(
+            val parsed = VpnProfileMeta(
                 id = obj.optString("id"),
                 name = obj.optString("name", "Profil VPN"),
                 country = obj.optString("country"),
@@ -125,7 +133,30 @@ class BackupManager(
                 endpoint = obj.optString("endpoint"),
                 createdAt = obj.optLong("createdAt", 0L),
                 lastUsedAt = obj.optLong("lastUsedAt", 0L),
+                source = runCatching {
+                    VpnProfileSource.valueOf(obj.optString("source"))
+                }.getOrDefault(VpnProfileSource.MANUAL),
+                driveFileId = obj.optString("driveFileId").ifBlank { null },
+                driveModifiedTime = obj.optString("driveModifiedTime").ifBlank { null },
+                driveMd5Checksum = obj.optString("driveMd5Checksum").ifBlank { null },
+                driveBindingId = obj.optString("driveBindingId").ifBlank { null },
             )
+            // Backup lama tidak mengenal field Drive: jangan hapus penanda
+            // Drive profil lokal yang sudah ada saat restore.
+            val existing = profiles.list().firstOrNull { it.id == parsed.id }
+            val meta = if (existing != null && parsed.driveFileId == null &&
+                existing.source == VpnProfileSource.DRIVE
+            ) {
+                parsed.copy(
+                    source = existing.source,
+                    driveFileId = existing.driveFileId,
+                    driveModifiedTime = existing.driveModifiedTime,
+                    driveMd5Checksum = existing.driveMd5Checksum,
+                    driveBindingId = existing.driveBindingId,
+                )
+            } else {
+                parsed
+            }
             if (meta.id.isNotBlank() && profiles.hasConf(meta.id)) {
                 profiles.updateMeta(meta)
                 restoredProfiles++
