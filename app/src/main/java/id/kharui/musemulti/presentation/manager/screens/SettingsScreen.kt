@@ -46,6 +46,9 @@ internal fun SettingsScreen(
     appLockEnabled: Boolean,
     biometricEnabled: Boolean,
     operationsActions: OperationsActions,
+    updateStatus: String? = null,
+    updateDownloadProgress: Float? = null,
+    updateAvailable: Boolean = false,
     onOpenPrivacy: () -> Unit,
 ) {
     val effective = PrivacyIsolation.effective(
@@ -91,6 +94,9 @@ internal fun SettingsScreen(
                 appLockEnabled = appLockEnabled,
                 biometricEnabled = biometricEnabled,
                 actions = operationsActions,
+                updateStatus = updateStatus,
+                updateDownloadProgress = updateDownloadProgress,
+                updateAvailable = updateAvailable,
             )
         }
         item {

@@ -14,11 +14,15 @@ data class AppSettings(
     val selectedProfileId: String? = null,
     val vpnDesiredOn: Boolean = false,
     val vpnNotifications: Boolean = false,
-    val updateAutoCheck: Boolean = false,
-    val updateNotifications: Boolean = false,
-    val skippedUpdateDigest: String? = null,
-    val lastKnownUpdateDigest: String? = null,
+    val updateAutoCheck: Boolean = true,
+    val updateNotifications: Boolean = true,
+    val skippedUpdateVersionCode: Int = 0,
+    val lastKnownUpdateVersionCode: Int = 0,
+    val lastKnownUpdateVersionName: String? = null,
     val lastUpdateCheckAt: Long = 0L,
+    val lastUpdateStatus: String? = null,
+    /** Penanda migrasi default update otomatis v2.3.2. */
+    val updateDefaultsVersion: Int = 1,
     val mediaDecisions: Map<String, StoredMediaDecision> = emptyMap(),
     val emailAutofillSlots: Set<Int> = emptySet(),
     /** Sinkronisasi profil VPN dari folder Google Drive privat pengguna. */
@@ -95,11 +99,25 @@ class SettingsDataSource(context: Context) {
             selectedProfileId = obj.optString("selectedProfileId").ifBlank { null },
             vpnDesiredOn = obj.optBoolean("vpnDesiredOn", false),
             vpnNotifications = obj.optBoolean("vpnNotifications", false),
-            updateAutoCheck = obj.optBoolean("updateAutoCheck", false),
-            updateNotifications = obj.optBoolean("updateNotifications", false),
-            skippedUpdateDigest = obj.optString("skippedUpdateDigest").ifBlank { null },
-            lastKnownUpdateDigest = obj.optString("lastKnownUpdateDigest").ifBlank { null },
+            // Migrasi satu kali: default lama mati karena kanal GitHub belum
+            // aman. Mulai v2.3.2 cek+notifikasi aktif; pilihan sesudahnya
+            // dihormati karena updateDefaultsVersion ikut tersimpan.
+            updateAutoCheck = if (obj.optInt("updateDefaultsVersion", 0) < 1) {
+                true
+            } else {
+                obj.optBoolean("updateAutoCheck", true)
+            },
+            updateNotifications = if (obj.optInt("updateDefaultsVersion", 0) < 1) {
+                true
+            } else {
+                obj.optBoolean("updateNotifications", true)
+            },
+            skippedUpdateVersionCode = obj.optInt("skippedUpdateVersionCode", 0),
+            lastKnownUpdateVersionCode = obj.optInt("lastKnownUpdateVersionCode", 0),
+            lastKnownUpdateVersionName = obj.optString("lastKnownUpdateVersionName").ifBlank { null },
             lastUpdateCheckAt = obj.optLong("lastUpdateCheckAt", 0L),
+            lastUpdateStatus = obj.optString("lastUpdateStatus").ifBlank { null },
+            updateDefaultsVersion = maxOf(1, obj.optInt("updateDefaultsVersion", 0)),
             mediaDecisions = media,
             emailAutofillSlots = emailSlots,
             driveSyncEnabled = obj.optBoolean("driveSyncEnabled", false),
@@ -129,9 +147,12 @@ class SettingsDataSource(context: Context) {
         .put("vpnNotifications", settings.vpnNotifications)
         .put("updateAutoCheck", settings.updateAutoCheck)
         .put("updateNotifications", settings.updateNotifications)
-        .put("skippedUpdateDigest", settings.skippedUpdateDigest ?: "")
-        .put("lastKnownUpdateDigest", settings.lastKnownUpdateDigest ?: "")
+        .put("skippedUpdateVersionCode", settings.skippedUpdateVersionCode)
+        .put("lastKnownUpdateVersionCode", settings.lastKnownUpdateVersionCode)
+        .put("lastKnownUpdateVersionName", settings.lastKnownUpdateVersionName ?: "")
         .put("lastUpdateCheckAt", settings.lastUpdateCheckAt)
+        .put("lastUpdateStatus", settings.lastUpdateStatus ?: "")
+        .put("updateDefaultsVersion", settings.updateDefaultsVersion)
         .put(
             "mediaDecisions",
             JSONObject().apply {

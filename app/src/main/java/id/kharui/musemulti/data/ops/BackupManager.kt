@@ -107,8 +107,8 @@ class BackupManager(
                     customLanguage = settingsObj.optString("customLanguage", "en-SG"),
                 ),
                 vpnNotifications = settingsObj.optBoolean("vpnNotifications", false),
-                updateAutoCheck = settingsObj.optBoolean("updateAutoCheck", false),
-                updateNotifications = settingsObj.optBoolean("updateNotifications", false),
+                updateAutoCheck = settingsObj.optBoolean("updateAutoCheck", true),
+                updateNotifications = settingsObj.optBoolean("updateNotifications", true),
                 emailAutofillSlots = emailSlots,
             )
         }

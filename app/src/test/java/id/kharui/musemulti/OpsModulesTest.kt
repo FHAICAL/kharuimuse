@@ -3,7 +3,9 @@ package id.kharui.musemulti
 import id.kharui.musemulti.data.ops.BackupCrypto
 import id.kharui.musemulti.data.ops.Diagnostics
 import id.kharui.musemulti.data.ops.PinHasher
+import id.kharui.musemulti.data.ops.UpdateAvailability
 import id.kharui.musemulti.data.ops.UpdateChecker
+import id.kharui.musemulti.data.ops.UpdatePolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -177,71 +179,86 @@ class OpsModulesTest {
         }
     }
 
-    // ---- UpdateChecker.parseReleaseJson ----
+    // ---- UpdateChecker.parseMetadataJson / UpdatePolicy ----
+
+    private fun metadataJson(
+        versionCode: Int = 21,
+        apkSize: Long = 33_000_000,
+        sha256: String = "a".repeat(64),
+        apkFileName: String = "KharuiMuse.apk",
+    ) = """
+        {
+          "versionCode": $versionCode,
+          "versionName": "2.3.3",
+          "apkFileName": "$apkFileName",
+          "apkSize": $apkSize,
+          "sha256": "$sha256",
+          "releaseNotes": "Perbaikan update.",
+          "publishedAt": "2026-12-25T00:00:00Z"
+        }
+    """.trimIndent()
 
     @Test
-    fun parseReleaseFixture() {
-        val json = """
-            {
-              "tag_name": "build-terbaru",
-              "name": "Build terbaru \"1.9\"",
-              "html_url": "https://github.com/FHAICAL/kharuimuse/releases/tag/build-terbaru",
-              "published_at": "2026-12-19T01:00:00Z",
-              "draft": false,
-              "assets": [
-                {
-                  "name": "catatan.txt",
-                  "size": 123,
-                  "digest": "sha256:aaaa",
-                  "updated_at": "2026-12-19T01:01:00Z"
-                },
-                {
-                  "name": "KharuiMuse.apk",
-                  "size": 4567890,
-                  "digest": "sha256:0123abcd",
-                  "updated_at": "2026-12-19T01:02:00Z"
-                }
-              ]
-            }
-        """.trimIndent()
-        val info = UpdateChecker.parseReleaseJson(json)
-        assertNotNull(info)
-        info!!
-        assertEquals("build-terbaru", info.tagName)
-        assertEquals("Build terbaru \"1.9\"", info.name)
+    fun parseUpdateMetadataFixture() {
+        val metadata = UpdateChecker.parseMetadataJson(metadataJson())
+        assertNotNull(metadata)
+        metadata!!
+        assertEquals(21, metadata.versionCode)
+        assertEquals("2.3.3", metadata.versionName)
+        assertEquals(33_000_000L, metadata.apkSize)
+        assertEquals("a".repeat(64), metadata.sha256)
+        assertEquals(UpdateAvailability.NEWER, UpdatePolicy.availability(metadata, 20, 0))
+        assertEquals(UpdateAvailability.SKIPPED, UpdatePolicy.availability(metadata, 20, 21))
         assertEquals(
-            "https://github.com/FHAICAL/kharuimuse/releases/tag/build-terbaru",
-            info.htmlUrl,
+            UpdateAvailability.CURRENT_OR_OLDER,
+            UpdatePolicy.availability(metadata, 21, 0),
         )
-        assertEquals("2026-12-19T01:00:00Z", info.publishedAt)
-        assertEquals("KharuiMuse.apk", info.assetName)
-        assertEquals(4567890L, info.assetSize)
-        assertEquals("sha256:0123abcd", info.assetDigest)
-        assertEquals("2026-12-19T01:02:00Z", info.assetUpdatedAt)
     }
 
     @Test
-    fun parseReleaseWithoutApkAsset() {
-        val json = """
-            {"tag_name":"build-terbaru","name":null,"html_url":"https://example.com",
-             "published_at":"2026-12-19T01:00:00Z","assets":[]}
-        """.trimIndent()
-        val info = UpdateChecker.parseReleaseJson(json)
-        assertNotNull(info)
-        info!!
-        assertEquals("build-terbaru", info.name)
-        assertNull(info.assetName)
-        assertEquals(0L, info.assetSize)
-        assertNull(info.assetDigest)
-        assertNull(info.assetUpdatedAt)
+    fun parseUpdateMetadataRejectsUnsafeValues() {
+        assertNull(UpdateChecker.parseMetadataJson("bukan json"))
+        assertNull(UpdateChecker.parseMetadataJson(metadataJson(versionCode = 0)))
+        assertNull(UpdateChecker.parseMetadataJson(metadataJson(apkSize = 10)))
+        assertNull(UpdateChecker.parseMetadataJson(metadataJson(apkSize = 999_000_000)))
+        assertNull(UpdateChecker.parseMetadataJson(metadataJson(sha256 = "xyz")))
+        assertNull(UpdateChecker.parseMetadataJson(metadataJson(apkFileName = "lain.apk")))
     }
 
     @Test
-    fun parseReleaseInvalidReturnsNull() {
-        assertNull(UpdateChecker.parseReleaseJson("bukan json"))
-        assertNull(UpdateChecker.parseReleaseJson("{}"))
-        assertNull(UpdateChecker.parseReleaseJson("""{"tag_name":""}"""))
-        assertNull(UpdateChecker.parseReleaseJson("""{"tag_name":"x"} sisa"""))
+    fun updateUrlAndArchivePolicy() {
+        assertTrue(UpdatePolicy.isAllowedUpdateUrl(UpdateChecker.METADATA_URL))
+        assertTrue(UpdatePolicy.isAllowedUpdateUrl(UpdateChecker.APK_URL))
+        assertTrue(
+            UpdatePolicy.isAllowedUpdateUrl(
+                "https://release-assets.githubusercontent.com/file.apk",
+            ),
+        )
+        assertFalse(UpdatePolicy.isAllowedUpdateUrl("http://github.com/file.apk"))
+        assertFalse(UpdatePolicy.isAllowedUpdateUrl("https://example.com/file.apk"))
+        assertFalse(UpdatePolicy.isAllowedUpdateUrl("https://github.com.evil.example/file.apk"))
+
+        val signer = setOf("abc")
+        assertNull(
+            UpdatePolicy.archiveDecision(
+                "id.kharui.musemulti", 20, "id.kharui.musemulti", 21, signer, signer,
+            ),
+        )
+        assertNotNull(
+            UpdatePolicy.archiveDecision(
+                "id.kharui.musemulti", 20, "paket.lain", 21, signer, signer,
+            ),
+        )
+        assertNotNull(
+            UpdatePolicy.archiveDecision(
+                "id.kharui.musemulti", 20, "id.kharui.musemulti", 20, signer, signer,
+            ),
+        )
+        assertNotNull(
+            UpdatePolicy.archiveDecision(
+                "id.kharui.musemulti", 20, "id.kharui.musemulti", 21, signer, setOf("lain"),
+            ),
+        )
     }
 
     // ---- PinHasher ----

@@ -129,15 +129,22 @@ gradle wrapper --gradle-version 8.9   # sekali saja, menghasilkan gradlew + wrap
 - Proxy per akun
 - Scraping/pemantauan kuota
 
-## Build via GitHub Actions
+## Build dan update via GitHub Actions
 
-Repo ini dilengkapi workflow `.github/workflows/build.yml`: setiap push ke
-`main` (atau pemicu manual `workflow_dispatch`) menjalankan
-`gradle assembleDebug` di runner GitHub (JDK 17 + Gradle 8.9 via
-setup-gradle, tanpa wrapper jar) dan mengunggah hasilnya sebagai artefak
-**KharuiMuse-debug-apk** (`app-debug.apk`, ter-sign debug key — bisa
-langsung diinstal untuk pengujian). Ikon launcher berupa adaptive icon
-vektor (bukan PNG) agar seluruh repo berisi berkas teks.
+Workflow `.github/workflows/build.yml` adalah kanal update resmi. Setiap push
+ke `main` wajib memiliki secrets signing stabil
+`KHARUIMUSE_KEYSTORE_B64`, `KHARUIMUSE_KEYSTORE_PASSWORD`,
+`KHARUIMUSE_KEY_ALIAS`, dan `KHARUIMUSE_KEY_PASSWORD`; tanpa salah satunya
+workflow gagal sebelum publish. Workflow menjalankan unit test, membangun
+`assembleRelease`, memverifikasi fingerprint signer stabil, membuat
+`update.json`, lalu menerbitkan `KharuiMuse.apk` + `update.json` ke Release
+`build-terbaru`. APK debug tidak diterbitkan sebagai kanal update.
+
+Aplikasi membaca `update.json` dari Release tersebut, membandingkan
+`versionCode`, mengunduh APK setelah pengguna menyetujui, lalu memverifikasi
+ukuran, SHA-256, package, versi, dan signer sebelum membuka installer
+Android. Android tetap meminta konfirmasi pemasangan dan izin memasang
+aplikasi dari KharuiMuse.
 
 ---
 
@@ -229,3 +236,16 @@ biru `#1D55B8`, slate `#465A78`, dan putih/off-white. Aplikasi tidak lagi
 menyediakan skema gelap atau mengikuti dark mode sistem. Konten website
 Muse di WebView tidak dipaksa berubah. Package, label, ikon, dan signer
 standar tetap sama agar APK dapat dipasang menimpa v2.3.0/v2.2.2.
+
+
+## v2.3.2 — Update otomatis GitHub (versionCode 20)
+
+- Cek update otomatis berkala dan saat aplikasi dibuka (throttle 6 jam),
+  dengan toggle cek/notifikasi di Pengaturan; default aktif.
+- Dialog update menampilkan versi, ukuran, catatan rilis, tombol
+  **Unduh & pasang**, **Lewati versi ini**, dan **Nanti**.
+- Unduhan HTTPS dari GitHub dengan progress dan pembatalan; file sementara
+  privat diverifikasi ukuran, SHA-256, package, versionCode, dan signer
+  yang sama persis dengan aplikasi terpasang sebelum installer dibuka.
+- Kanal Release `build-terbaru` berisi APK release stable-signed dan
+  `update.json`; workflow fail-closed bila secrets signing belum terpasang.

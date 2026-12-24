@@ -52,6 +52,8 @@ class MainActivity : FragmentActivity() {
             val currentSettings = app.container.settingsDataSource.load()
             if (currentSettings.updateAutoCheck) {
                 UpdateWorker.schedule(this)
+            } else {
+                UpdateWorker.cancel(this)
             }
             if (currentSettings.driveSyncEnabled) {
                 DriveSyncWorker.schedule(this)

@@ -61,7 +61,10 @@ import id.kharui.musemulti.data.drive.DriveSyncManager
 import id.kharui.musemulti.data.drive.DriveSyncRunResult
 import id.kharui.musemulti.data.drive.DriveSyncWorker
 import id.kharui.musemulti.data.ops.Diagnostics
-import id.kharui.musemulti.data.ops.ReleaseInfo
+import id.kharui.musemulti.data.ops.UpdateAvailability
+import id.kharui.musemulti.data.ops.UpdateInstaller
+import id.kharui.musemulti.data.ops.UpdateMetadata
+import id.kharui.musemulti.data.ops.UpdatePolicy
 import id.kharui.musemulti.data.ops.UpdateChecker
 import id.kharui.musemulti.data.ops.UpdateWorker
 import id.kharui.musemulti.data.route.IpRiskTestResult
@@ -105,6 +108,7 @@ import id.kharui.musemulti.presentation.navigation.titleForRoute
 import id.kharui.musemulti.presentation.session.AccountEmail
 import id.kharui.musemulti.presentation.session.PrivacyIsolation
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -164,8 +168,12 @@ fun ManagerRoot(
     var emailAccount by remember { mutableStateOf<Account?>(null) }
     var mediaAccount by remember { mutableStateOf<Account?>(null) }
     var diagnosticsText by remember { mutableStateOf<String?>(null) }
-    var updateInfo by remember { mutableStateOf<ReleaseInfo?>(null) }
+    var updateInfo by remember { mutableStateOf<UpdateMetadata?>(null) }
     var updateMessage by remember { mutableStateOf<String?>(null) }
+    var updateStatus by remember { mutableStateOf<String?>(null) }
+    var updateDownloadProgress by remember { mutableStateOf<Float?>(null) }
+    var updateDownloadJob by remember { mutableStateOf<Job?>(null) }
+    var updateDownloadCancelled by remember { mutableStateOf(false) }
     var pinDialogMode by remember { mutableStateOf<String?>(null) }
     var backupMode by remember { mutableStateOf<String?>(null) }
     var backupPassphrase by remember { mutableStateOf("") }
@@ -212,6 +220,155 @@ fun ManagerRoot(
         routeController?.leakTest { leakText = it }
     }
 
+    fun checkForUpdate(manual: Boolean) {
+        if (updateDownloadProgress != null) return
+        if (manual) {
+            updateStatus = "Memeriksa pembaruan…"
+            updateMessage = "Memeriksa pembaruan dari GitHub…"
+        }
+        scope.launch {
+            val metadata = withContext(Dispatchers.IO) { UpdateChecker.fetchMetadata() }
+            val current = container.settingsDataSource.load()
+            if (metadata == null) {
+                val text = "Tidak bisa memeriksa pembaruan. Periksa koneksi lalu coba lagi."
+                updateStatus = text
+                if (manual) updateMessage = text
+                container.settingsDataSource.update {
+                    it.copy(lastUpdateCheckAt = System.currentTimeMillis(), lastUpdateStatus = text)
+                }
+                refresh()
+                return@launch
+            }
+            updateInfo = metadata
+            val availability = UpdatePolicy.availability(
+                metadata,
+                BuildConfig.VERSION_CODE,
+                current.skippedUpdateVersionCode,
+            )
+            val status = when (availability) {
+                UpdateAvailability.NEWER -> "Versi ${metadata.versionName} tersedia."
+                UpdateAvailability.SKIPPED -> "Versi ${metadata.versionName} dilewati."
+                UpdateAvailability.CURRENT_OR_OLDER -> "Sudah versi terbaru (${BuildConfig.VERSION_NAME})."
+            }
+            updateStatus = status
+            container.settingsDataSource.update {
+                it.copy(
+                    lastKnownUpdateVersionCode = metadata.versionCode,
+                    lastKnownUpdateVersionName = metadata.versionName,
+                    lastUpdateCheckAt = System.currentTimeMillis(),
+                    lastUpdateStatus = status,
+                )
+            }
+            if (manual || availability == UpdateAvailability.NEWER) {
+                updateMessage = buildString {
+                    if (availability == UpdateAvailability.NEWER) {
+                        appendLine("Versi baru ${metadata.versionName} (${metadata.versionCode}) tersedia.")
+                    } else {
+                        appendLine(status)
+                    }
+                    appendLine("Versi terpasang: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                    appendLine("Ukuran unduhan: ${formatBytes(metadata.apkSize)}")
+                    if (metadata.publishedAt.isNotBlank()) {
+                        appendLine("Diterbitkan: ${metadata.publishedAt}")
+                    }
+                    if (metadata.releaseNotes.isNotBlank()) {
+                        appendLine()
+                        appendLine(metadata.releaseNotes)
+                    }
+                    appendLine()
+                    append(
+                        "APK akan diverifikasi ukuran, SHA-256, paket, versi, dan tanda tangannya. " +
+                            "Android tetap meminta konfirmasi pemasangan dan mungkin meminta izin " +
+                            "memasang aplikasi dari KharuiMuse.",
+                    )
+                }
+            }
+            refresh()
+        }
+    }
+
+    fun downloadAndInstallUpdate() {
+        val metadata = updateInfo ?: run {
+            checkForUpdate(manual = true)
+            return
+        }
+        if (UpdatePolicy.availability(
+                metadata,
+                BuildConfig.VERSION_CODE,
+                container.settingsDataSource.load().skippedUpdateVersionCode,
+            ) != UpdateAvailability.NEWER
+        ) {
+            updateMessage = "Versi ini tidak lebih baru atau sudah dilewati."
+            return
+        }
+        if (!UpdateInstaller.canRequestInstall(context)) {
+            updateMessage =
+                "Android belum mengizinkan KharuiMuse memasang aplikasi. " +
+                    "Aktifkan izin “Instal aplikasi yang tidak dikenal” untuk KharuiMuse, " +
+                    "lalu kembali dan ketuk Unduh & pasang lagi."
+            runCatching { context.startActivity(UpdateInstaller.installPermissionIntent(context)) }
+                .onFailure { message("Pengaturan izin pemasangan tidak dapat dibuka.") }
+            return
+        }
+        if (updateDownloadProgress != null) return
+        updateDownloadCancelled = false
+        updateDownloadProgress = 0f
+        updateStatus = "Mengunduh KharuiMuse ${metadata.versionName}…"
+        updateDownloadJob = scope.launch {
+            val target = UpdateInstaller.updateFile(context)
+            val error = withContext(Dispatchers.IO) {
+                UpdateChecker.downloadApk(
+                    metadata = metadata,
+                    target = target,
+                    isCancelled = { updateDownloadCancelled },
+                    onProgress = { downloaded ->
+                        scope.launch {
+                            updateDownloadProgress =
+                                (downloaded.toFloat() / metadata.apkSize.toFloat()).coerceIn(0f, 1f)
+                        }
+                    },
+                )
+            }
+            if (error != null) {
+                target.delete()
+                updateDownloadProgress = null
+                updateStatus = error
+                updateMessage = error
+                refresh()
+                return@launch
+            }
+            updateStatus = "Memverifikasi APK update…"
+            val verifyError = withContext(Dispatchers.IO) {
+                UpdateInstaller.verifyArchive(context, target, metadata)
+            }
+            updateDownloadProgress = null
+            if (verifyError != null) {
+                target.delete()
+                updateStatus = verifyError
+                updateMessage = "$verifyError Installer tidak dibuka."
+                refresh()
+                return@launch
+            }
+            updateStatus = "APK terverifikasi. Membuka installer Android…"
+            updateMessage = null
+            runCatching {
+                context.startActivity(UpdateInstaller.installerIntent(context, target))
+            }.onFailure {
+                updateStatus = "Installer Android tidak dapat dibuka."
+                updateMessage = "Installer Android tidak dapat dibuka. APK terverifikasi tetap tersimpan sementara."
+            }
+            refresh()
+        }
+    }
+
+    fun maybeAutoCheckUpdate() {
+        val current = container.settingsDataSource.load()
+        if (!current.updateAutoCheck) return
+        val throttleMs = 6L * 60L * 60L * 1000L
+        if (System.currentTimeMillis() - current.lastUpdateCheckAt < throttleMs) return
+        checkForUpdate(manual = false)
+    }
+
     val consentLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
@@ -228,6 +385,7 @@ fun ManagerRoot(
     LaunchedEffect(Unit) {
         routeController?.resumePending()?.let { consentLauncher.launch(it) }
         viewModel.refreshAccounts()
+        maybeAutoCheckUpdate()
     }
 
     // Data lokal (profil/pengaturan/unduhan) dibaca ulang tiap pindah menu
@@ -623,44 +781,38 @@ fun ManagerRoot(
             container.settingsDataSource.update { it.copy(updateNotifications = enabled) }
             refresh()
         },
-        onCheckUpdate = {
-            updateMessage = "Memeriksa build terbaru…"
-            scope.launch {
-                val release = withContext(Dispatchers.IO) { UpdateChecker.fetchLatestBuild() }
-                if (release == null) {
-                    updateMessage = "Tidak bisa memeriksa pembaruan. Periksa koneksi lalu coba lagi."
-                } else {
-                    updateInfo = release
-                    container.settingsDataSource.update {
-                        it.copy(
-                            lastKnownUpdateDigest = release.assetDigest ?: it.lastKnownUpdateDigest,
-                            lastUpdateCheckAt = System.currentTimeMillis(),
-                        )
-                    }
-                    updateMessage = buildString {
-                        appendLine("Build terbaru: ${release.assetName ?: release.tagName}")
-                        appendLine("Ukuran: ${formatBytes(release.assetSize)}")
-                        appendLine("Diperbarui: ${release.assetUpdatedAt ?: release.publishedAt}")
-                        append("Peringatan: APK GitHub build-terbaru bertanda tangan debug berbeda dan tidak dapat menimpa aplikasi ini. Jangan instal APK itu dan jangan hapus aplikasi untuk memaksanya; gunakan APK stable-signed dari chat.")
-                    }
-                    refresh()
-                }
-            }
-        },
+        onCheckUpdate = { checkForUpdate(manual = true) },
         onSkipUpdate = {
-            val digest = updateInfo?.assetDigest ?: settings.lastKnownUpdateDigest
-            if (digest == null) {
-                message("Belum ada digest build untuk dilewati.")
+            val versionCode = updateInfo?.versionCode
+                ?: settings.lastKnownUpdateVersionCode.takeIf { it > BuildConfig.VERSION_CODE }
+            if (versionCode == null || versionCode <= 0) {
+                message("Belum ada versi update untuk dilewati.")
             } else {
-                container.settingsDataSource.update { it.copy(skippedUpdateDigest = digest) }
+                container.settingsDataSource.update {
+                    it.copy(
+                        skippedUpdateVersionCode = versionCode,
+                        lastUpdateStatus = "Versi berkode $versionCode dilewati.",
+                    )
+                }
+                updateStatus = "Versi berkode $versionCode dilewati."
+                updateMessage = null
                 refresh()
-                message("Build ini akan dilewati pada notifikasi pembaruan.")
+                message("Versi ini akan dilewati.")
             }
         },
         onUnskipUpdate = {
-            container.settingsDataSource.update { it.copy(skippedUpdateDigest = null) }
+            container.settingsDataSource.update {
+                it.copy(skippedUpdateVersionCode = 0, lastUpdateStatus = null)
+            }
+            updateStatus = null
             refresh()
-            message("Build tidak lagi dilewati pada notifikasi pembaruan.")
+            message("Versi tidak lagi dilewati.")
+            checkForUpdate(manual = false)
+        },
+        onDownloadUpdate = { downloadAndInstallUpdate() },
+        onCancelUpdateDownload = {
+            updateDownloadCancelled = true
+            updateStatus = "Membatalkan unduhan…"
         },
         onDiagnostics = {
             val accountsCount = (state.list as? ManagerUiState.Content)?.accounts?.size ?: 0
@@ -855,6 +1007,15 @@ fun ManagerRoot(
                         appLockEnabled = container.appLockStore.isEnabled(),
                         biometricEnabled = container.appLockStore.isBiometricEnabled(),
                         operationsActions = operationsActions,
+                        updateStatus = updateStatus,
+                        updateDownloadProgress = updateDownloadProgress,
+                        updateAvailable = updateInfo?.let {
+                            UpdatePolicy.availability(
+                                it,
+                                BuildConfig.VERSION_CODE,
+                                settings.skippedUpdateVersionCode,
+                            ) == UpdateAvailability.NEWER
+                        } == true,
                         onOpenPrivacy = { navController.navigate(Routes.PRIVACY) },
                     )
                 }
@@ -1058,6 +1219,17 @@ fun ManagerRoot(
     updateMessage?.let { text ->
         UpdateDialog(
             text = text,
+            canDownload = updateInfo?.let {
+                UpdatePolicy.availability(
+                    it,
+                    BuildConfig.VERSION_CODE,
+                    settings.skippedUpdateVersionCode,
+                ) == UpdateAvailability.NEWER
+            } == true,
+            downloadProgress = updateDownloadProgress,
+            onDownload = { downloadAndInstallUpdate() },
+            onSkip = { operationsActions.onSkipUpdate() },
+            onCancelDownload = { operationsActions.onCancelUpdateDownload() },
             onDismiss = { updateMessage = null },
         )
     }

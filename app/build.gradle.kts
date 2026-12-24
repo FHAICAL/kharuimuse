@@ -12,12 +12,33 @@ android {
         applicationId = "id.kharui.musemulti"
         minSdk = 26
         targetSdk = 35
-        versionCode = 19
-        versionName = "2.3.1"
+        versionCode = 20
+        versionName = "2.3.2"
+    }
+
+    signingConfigs {
+        create("stable") {
+            val keystorePath = System.getenv("KHARUIMUSE_KEYSTORE_PATH")
+            val keystorePassword = System.getenv("KHARUIMUSE_KEYSTORE_PASSWORD")
+            val keyAlias = System.getenv("KHARUIMUSE_KEY_ALIAS")
+            val keyPassword = System.getenv("KHARUIMUSE_KEY_PASSWORD")
+            if (!keystorePath.isNullOrBlank() && !keystorePassword.isNullOrBlank() &&
+                !keyAlias.isNullOrBlank() && !keyPassword.isNullOrBlank()
+            ) {
+                storeFile = file(keystorePath)
+                storePassword = keystorePassword
+                this.keyAlias = keyAlias
+                this.keyPassword = keyPassword
+            }
+        }
     }
 
     buildTypes {
         release {
+            val stable = signingConfigs.getByName("stable")
+            if (stable.storeFile != null) {
+                signingConfig = stable
+            }
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

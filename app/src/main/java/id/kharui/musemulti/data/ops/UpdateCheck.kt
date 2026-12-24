@@ -1,120 +1,208 @@
 package id.kharui.musemulti.data.ops
 
+import java.io.File
+import java.io.FileOutputStream
+import java.net.URI
 import java.net.URL
+import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 
-/**
- * Informasi rilis build terbaru dari GitHub.
- *
- * Field asset bernilai null/0 bila rilis tidak membawa asset
- * `KharuiMuse.apk`. [assetDigest] mengikuti field `digest` GitHub
- * (mis. `sha256:...`) dan bisa null pada rilis lama.
- */
-data class ReleaseInfo(
-    val tagName: String,
-    val name: String,
-    val htmlUrl: String,
+/** Metadata kanal update resmi GitHub Release `build-terbaru`. */
+data class UpdateMetadata(
+    val versionCode: Int,
+    val versionName: String,
+    val apkFileName: String,
+    val apkSize: Long,
+    val sha256: String,
+    val releaseNotes: String,
     val publishedAt: String,
-    val assetName: String?,
-    val assetSize: Long,
-    val assetDigest: String?,
-    val assetUpdatedAt: String?,
-)
+) {
+    val apkUrl: String get() = UpdateChecker.APK_URL
+}
 
-/**
- * Pemeriksa update: hanya MEMBACA metadata rilis `build-terbaru` dari
- * GitHub API. Tidak mengunduh dan tidak menginstal apa pun — keputusan
- * dan tindakan update sepenuhnya di tangan pengguna/UI.
- */
-object UpdateChecker {
+enum class UpdateAvailability { NEWER, CURRENT_OR_OLDER, SKIPPED }
 
-    private const val LATEST_BUILD_URL =
-        "https://api.github.com/repos/FHAICAL/kharuimuse/releases/tags/build-terbaru"
-    private const val ASSET_NAME = "KharuiMuse.apk"
-    private const val TIMEOUT_MS = 10_000
-    private const val MAX_BODY_BYTES = 1_048_576
+object UpdatePolicy {
+    const val MAX_APK_BYTES = 150L * 1024L * 1024L
+    const val MIN_APK_BYTES = 1_000_000L
 
-    /**
-     * Mem-parse JSON rilis GitHub. Mengembalikan null bila JSON tidak valid
-     * atau tidak membawa `tag_name`.
-     */
-    fun parseReleaseJson(json: String): ReleaseInfo? {
-        val root = try {
-            MiniJson.parse(json) as? Map<*, *> ?: return null
-        } catch (e: Exception) {
-            return null
-        }
-        val tagName = root.stringOrNull("tag_name")?.takeIf { it.isNotBlank() }
-            ?: return null
-        val asset = (root["assets"] as? List<*>)
-            ?.filterIsInstance<Map<*, *>>()
-            ?.firstOrNull { it.stringOrNull("name") == ASSET_NAME }
-        return ReleaseInfo(
-            tagName = tagName,
-            name = root.stringOrNull("name")?.takeIf { it.isNotBlank() } ?: tagName,
-            htmlUrl = root.stringOrNull("html_url") ?: "",
-            publishedAt = root.stringOrNull("published_at") ?: "",
-            assetName = asset?.stringOrNull("name"),
-            assetSize = (asset?.get("size") as? Number)?.toLong() ?: 0L,
-            assetDigest = asset?.stringOrNull("digest"),
-            assetUpdatedAt = asset?.stringOrNull("updated_at"),
+    fun availability(metadata: UpdateMetadata, installedVersionCode: Int, skippedVersionCode: Int): UpdateAvailability = when {
+        metadata.versionCode <= installedVersionCode -> UpdateAvailability.CURRENT_OR_OLDER
+        metadata.versionCode == skippedVersionCode -> UpdateAvailability.SKIPPED
+        else -> UpdateAvailability.NEWER
+    }
+
+    fun isAllowedUpdateUrl(raw: String): Boolean {
+        val uri = runCatching { URI(raw) }.getOrNull() ?: return false
+        if (uri.scheme != "https" || uri.userInfo != null || uri.port != -1) return false
+        return uri.host?.lowercase() in setOf(
+            "github.com",
+            "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com",
         )
     }
 
+    fun isValidSha256(value: String): Boolean = value.matches(Regex("[0-9a-fA-F]{64}"))
+
+    fun archiveDecision(
+        expectedPackage: String,
+        installedVersionCode: Int,
+        archivePackage: String?,
+        archiveVersionCode: Long,
+        installedSigners: Set<String>,
+        archiveSigners: Set<String>,
+    ): String? = when {
+        archivePackage != expectedPackage -> "Paket APK update tidak cocok."
+        archiveVersionCode <= installedVersionCode -> "Versi APK update tidak lebih baru."
+        installedSigners.isEmpty() || archiveSigners != installedSigners ->
+            "Tanda tangan APK update tidak sama dengan aplikasi terpasang."
+        else -> null
+    }
+}
+
+object UpdateChecker {
+    const val METADATA_URL =
+        "https://github.com/FHAICAL/kharuimuse/releases/download/build-terbaru/update.json"
+    const val APK_URL =
+        "https://github.com/FHAICAL/kharuimuse/releases/download/build-terbaru/KharuiMuse.apk"
+    private const val TIMEOUT_MS = 15_000
+    private const val MAX_METADATA_BYTES = 262_144
+
+    fun parseMetadataJson(json: String): UpdateMetadata? {
+        val root = try {
+            MiniJson.parse(json) as? Map<*, *> ?: return null
+        } catch (_: Exception) {
+            return null
+        }
+        val versionCode = (root["versionCode"] as? Number)?.toInt() ?: return null
+        val versionName = root.stringOrNull("versionName")?.trim().orEmpty()
+        val apkFileName = root.stringOrNull("apkFileName")?.trim().orEmpty()
+        val apkSize = (root["apkSize"] as? Number)?.toLong() ?: return null
+        val sha256 = root.stringOrNull("sha256")?.trim()?.lowercase().orEmpty()
+        val releaseNotes = root.stringOrNull("releaseNotes")?.trim().orEmpty()
+        val publishedAt = root.stringOrNull("publishedAt")?.trim().orEmpty()
+        if (versionCode <= 0 || versionName.isBlank() || versionName.length > 40) return null
+        if (apkFileName != "KharuiMuse.apk") return null
+        if (apkSize !in UpdatePolicy.MIN_APK_BYTES..UpdatePolicy.MAX_APK_BYTES) return null
+        if (!UpdatePolicy.isValidSha256(sha256)) return null
+        if (releaseNotes.length > 8_000 || publishedAt.length > 64) return null
+        return UpdateMetadata(
+            versionCode, versionName, apkFileName, apkSize, sha256, releaseNotes, publishedAt,
+        )
+    }
+
+    /** Sinkron; jalankan dari IO. Null berarti jaringan/HTTP/metadata gagal. */
+    fun fetchMetadata(): UpdateMetadata? {
+        val body = runCatching { readHttps(METADATA_URL, MAX_METADATA_BYTES) }.getOrNull()
+            ?: return null
+        return parseMetadataJson(String(body, Charsets.UTF_8))
+    }
+
     /**
-     * Mengambil metadata rilis `build-terbaru` lewat HTTPS.
-     *
-     * Panggilan jaringan sinkron — jalankan dari dispatcher IO, bukan main
-     * thread. Mengembalikan null pada kegagalan jaringan/HTTP/parse apa pun.
+     * Unduh APK ke [target] sambil menghitung SHA-256. Mengembalikan null
+     * bila sukses, atau pesan error. File parsial selalu dihapus saat gagal.
+     * [isCancelled] diperiksa berkala; [onProgress] menerima byte terunduh.
      */
-    fun fetchLatestBuild(): ReleaseInfo? {
-        var connection: HttpsURLConnection? = null
+    fun downloadApk(
+        metadata: UpdateMetadata,
+        target: File,
+        isCancelled: () -> Boolean,
+        onProgress: (Long) -> Unit,
+    ): String? {
+        if (!UpdatePolicy.isAllowedUpdateUrl(metadata.apkUrl)) return "URL update tidak diizinkan."
+        target.parentFile?.mkdirs()
+        val partial = File(target.parentFile, target.name + ".part")
+        partial.delete()
         return try {
-            connection = (URL(LATEST_BUILD_URL).openConnection() as HttpsURLConnection)
-                .apply {
-                    requestMethod = "GET"
-                    connectTimeout = TIMEOUT_MS
-                    readTimeout = TIMEOUT_MS
-                    setRequestProperty("Accept", "application/vnd.github+json")
-                    setRequestProperty("User-Agent", "KharuiMuse-Android")
-                    setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-                }
-            if (connection.responseCode != HttpsURLConnection.HTTP_OK) {
-                null
-            } else {
-                val body = connection.inputStream.use { input ->
-                    val buffer = ByteArray(MAX_BODY_BYTES + 1)
-                    var total = 0
-                    while (total < buffer.size) {
-                        val read = input.read(buffer, total, buffer.size - total)
+            val digest = MessageDigest.getInstance("SHA-256")
+            var total = 0L
+            openHttps(metadata.apkUrl).use { input ->
+                FileOutputStream(partial).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        if (isCancelled()) return fail(partial, "Unduhan dibatalkan.")
+                        val read = input.read(buffer)
                         if (read < 0) break
                         total += read
-                    }
-                    if (total > MAX_BODY_BYTES) {
-                        null
-                    } else {
-                        String(buffer, 0, total, Charsets.UTF_8)
+                        if (total > metadata.apkSize || total > UpdatePolicy.MAX_APK_BYTES) {
+                            return fail(partial, "Ukuran APK melebihi metadata update.")
+                        }
+                        digest.update(buffer, 0, read)
+                        output.write(buffer, 0, read)
+                        onProgress(total)
                     }
                 }
-                body?.let { parseReleaseJson(it) }
             }
-        } catch (e: Exception) {
+            if (total != metadata.apkSize) {
+                return fail(partial, "Unduhan tidak lengkap: ukuran file tidak cocok.")
+            }
+            val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+            if (!actualSha.equals(metadata.sha256, ignoreCase = true)) {
+                return fail(partial, "Checksum SHA-256 APK tidak cocok.")
+            }
+            target.delete()
+            if (!partial.renameTo(target)) {
+                partial.copyTo(target, overwrite = true)
+                partial.delete()
+            }
             null
-        } finally {
-            connection?.disconnect()
+        } catch (e: Exception) {
+            fail(partial, "Unduhan gagal: ${e.message ?: "koneksi terputus"}.")
         }
+    }
+
+    private fun fail(partial: File, message: String): String {
+        partial.delete()
+        return message
+    }
+
+    private fun readHttps(url: String, maxBytes: Int): ByteArray =
+        openHttps(url).use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                total += read
+                require(total <= maxBytes) { "Respons terlalu besar." }
+                out.write(buffer, 0, read)
+            }
+            out.toByteArray()
+        }
+
+    /** HTTPS dengan redirect manual; setiap hop host-nya divalidasi. */
+    private fun openHttps(startUrl: String): java.io.InputStream {
+        var current = startUrl
+        repeat(6) {
+            require(UpdatePolicy.isAllowedUpdateUrl(current)) { "Host update tidak diizinkan." }
+            val connection = (URL(current).openConnection() as HttpsURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = TIMEOUT_MS
+                readTimeout = 60_000
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/json, application/octet-stream")
+                setRequestProperty("User-Agent", "KharuiMuse-Android")
+            }
+            val code = connection.responseCode
+            if (code in 301..308) {
+                val location = connection.getHeaderField("Location")
+                connection.disconnect()
+                require(!location.isNullOrBlank()) { "Redirect update tidak valid." }
+                current = URI(current).resolve(location).toString()
+            } else {
+                require(code == HttpsURLConnection.HTTP_OK) { "HTTP $code dari GitHub." }
+                return connection.inputStream
+            }
+        }
+        error("Terlalu banyak redirect update.")
     }
 
     private fun Map<*, *>.stringOrNull(key: String): String? = this[key] as? String
 }
 
-/**
- * Parser JSON minimal (objek/array/string/angka/boolean/null) agar parsing
- * rilis bisa diuji di JVM murni tanpa org.json Android. Bukan parser JSON
- * umum untuk data tak tepercaya berukuran besar — kedalaman dibatasi.
- */
+/** Parser JSON minimal agar metadata dapat diuji di JVM murni. */
 private object MiniJson {
-
     private const val MAX_DEPTH = 64
 
     fun parse(text: String): Any? {
@@ -127,12 +215,8 @@ private object MiniJson {
 
     private class Parser(private val text: String) {
         private var pos = 0
-
         fun atEnd(): Boolean = pos >= text.length
-
-        fun skipWhitespace() {
-            while (pos < text.length && text[pos].isWhitespace()) pos++
-        }
+        fun skipWhitespace() { while (pos < text.length && text[pos].isWhitespace()) pos++ }
 
         fun parseValue(depth: Int): Any? {
             require(depth <= MAX_DEPTH) { "JSON terlalu dalam." }
@@ -157,8 +241,7 @@ private object MiniJson {
             while (true) {
                 skipWhitespace()
                 val key = parseString()
-                skipWhitespace()
-                expect(':')
+                skipWhitespace(); expect(':')
                 result[key] = parseValue(depth + 1)
                 skipWhitespace()
                 if (consume('}')) return result
@@ -198,9 +281,7 @@ private object MiniJson {
                                 'r' -> append('\r')
                                 't' -> append('\t')
                                 'u' -> append(parseUnicodeEscape())
-                                else -> throw IllegalArgumentException(
-                                    "Escape JSON tidak valid: \\$escaped",
-                                )
+                                else -> throw IllegalArgumentException("Escape JSON tidak valid.")
                             }
                         }
                         else -> append(c)
@@ -211,8 +292,7 @@ private object MiniJson {
 
         private fun parseUnicodeEscape(): Char {
             require(pos + 4 <= text.length) { "Escape unicode terpotong." }
-            val hex = text.substring(pos, pos + 4)
-            pos += 4
+            val hex = text.substring(pos, pos + 4); pos += 4
             return hex.toIntOrNull(16)?.toChar()
                 ?: throw IllegalArgumentException("Escape unicode tidak valid.")
         }
@@ -226,16 +306,11 @@ private object MiniJson {
         private fun parseNumber(): Number {
             val start = pos
             if (pos < text.length && text[pos] == '-') pos++
-            while (pos < text.length &&
-                (text[pos].isDigit() || text[pos] in ".eE+-")
-            ) {
-                pos++
-            }
+            while (pos < text.length && (text[pos].isDigit() || text[pos] in ".eE+-")) pos++
             require(pos > start) { "Nilai JSON tidak valid." }
             val raw = text.substring(start, pos)
-            return raw.toLongOrNull()
-                ?: raw.toDoubleOrNull()
-                ?: throw IllegalArgumentException("Angka JSON tidak valid: $raw")
+            return raw.toLongOrNull() ?: raw.toDoubleOrNull()
+                ?: throw IllegalArgumentException("Angka JSON tidak valid.")
         }
 
         private fun expect(c: Char) {
@@ -246,10 +321,7 @@ private object MiniJson {
 
         private fun consume(c: Char): Boolean {
             skipWhitespace()
-            if (pos < text.length && text[pos] == c) {
-                pos++
-                return true
-            }
+            if (pos < text.length && text[pos] == c) { pos++; return true }
             return false
         }
     }

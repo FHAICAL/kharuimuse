@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -57,24 +59,65 @@ internal fun DiagnosticsDialog(
     )
 }
 
-/** Dialog hasil cek pembaruan manual. */
+/** Dialog pembaruan GitHub: info, unduh & pasang, lewati, atau nanti. */
 @Composable
 internal fun UpdateDialog(
     text: String,
+    canDownload: Boolean,
+    downloadProgress: Float?,
+    onDownload: () -> Unit,
+    onSkip: () -> Unit,
+    onCancelDownload: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Pembaruan") },
-        text = { Text(text) },
+        title = { Text("Pembaruan KharuiMuse") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(text)
+                if (downloadProgress != null) {
+                    LinearProgressIndicator(
+                        progress = { downloadProgress.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        "Mengunduh ${(downloadProgress * 100).toInt()}%…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
         confirmButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Mengerti")
+            if (downloadProgress != null) {
+                TextButton(
+                    onClick = onCancelDownload,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Batalkan unduhan") }
+            } else if (canDownload) {
+                Button(onClick = onDownload, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Unduh & pasang")
+                }
+            } else {
+                TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Mengerti")
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Tutup")
+            Row {
+                if (canDownload && downloadProgress == null) {
+                    TextButton(onClick = onSkip, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Lewati versi ini")
+                    }
+                }
+                TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Nanti")
+                }
             }
         },
     )

@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import id.kharui.musemulti.BuildConfig
 import id.kharui.musemulti.data.local.AppSettings
 
 /** Aksi pengaturan & keamanan yang disediakan root coordinator. */
@@ -25,6 +26,8 @@ data class OperationsActions(
     val onCheckUpdate: () -> Unit,
     val onSkipUpdate: () -> Unit,
     val onUnskipUpdate: () -> Unit,
+    val onDownloadUpdate: () -> Unit,
+    val onCancelUpdateDownload: () -> Unit,
     val onDiagnostics: () -> Unit,
     val onSetPin: () -> Unit,
     val onDisablePin: () -> Unit,
@@ -41,6 +44,9 @@ data class OperationsActions(
 @Composable
 internal fun OperationsCard(
     settings: AppSettings,
+    updateStatus: String?,
+    updateDownloadProgress: Float?,
+    updateAvailable: Boolean,
     appLockEnabled: Boolean,
     biometricEnabled: Boolean,
     actions: OperationsActions,
@@ -51,6 +57,11 @@ internal fun OperationsCard(
             SettingSwitch("Notifikasi event VPN", settings.vpnNotifications, actions.onVpnNotifications)
             SettingSwitch("Cek pembaruan otomatis", settings.updateAutoCheck, actions.onUpdateAutoCheck)
             SettingSwitch("Notifikasi pembaruan", settings.updateNotifications, actions.onUpdateNotifications)
+            Text(
+                "Versi terpasang: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             if (settings.lastUpdateCheckAt > 0L) {
                 Text(
                     "Pembaruan terakhir dicek: ${formatDateTime(settings.lastUpdateCheckAt)}",
@@ -58,34 +69,60 @@ internal fun OperationsCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (settings.skippedUpdateDigest != null) {
+            (updateStatus ?: settings.lastUpdateStatus)?.let { status ->
                 Text(
-                    "Satu build dilewati dari notifikasi pembaruan.",
+                    status,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (settings.skippedUpdateVersionCode > 0) {
+                Text(
+                    "Versi berkode ${settings.skippedUpdateVersionCode} dilewati.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Text(
-                "APK GitHub build-terbaru bertanda tangan debug berbeda. Jangan instal APK itu atau hapus aplikasi untuk memaksanya; update aman hanya APK stable-signed dari chat.",
+                "Update diambil dari GitHub Release resmi KharuiMuse. APK diverifikasi ukuran, SHA-256, paket, versi, dan tanda tangannya sebelum installer Android dibuka. Android tetap meminta konfirmasi pemasangan.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (updateDownloadProgress != null) {
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { updateDownloadProgress.coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedButton(
+                    onClick = actions.onCancelUpdateDownload,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Batalkan unduhan") }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = actions.onCheckUpdate,
+                    enabled = updateDownloadProgress == null,
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) { Text("Cek update", maxLines = 1) }
-                if (settings.skippedUpdateDigest != null) {
+                if (updateAvailable) {
+                    androidx.compose.material3.Button(
+                        onClick = actions.onDownloadUpdate,
+                        enabled = updateDownloadProgress == null,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) { Text("Unduh & pasang", maxLines = 1) }
+                } else if (settings.skippedUpdateVersionCode > 0) {
                     OutlinedButton(
                         onClick = actions.onUnskipUpdate,
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     ) { Text("Batal lewati", maxLines = 1) }
-                } else {
-                    OutlinedButton(
-                        onClick = actions.onSkipUpdate,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                    ) { Text("Lewati build", maxLines = 1) }
                 }
+            }
+            if (updateAvailable) {
+                OutlinedButton(
+                    onClick = actions.onSkipUpdate,
+                    enabled = updateDownloadProgress == null,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Lewati versi ini") }
             }
             OutlinedButton(
                 onClick = actions.onDiagnostics,
