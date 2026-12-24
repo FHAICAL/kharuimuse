@@ -116,27 +116,51 @@ internal fun ImportProfileDialog(
 }
 
 @Composable
-internal fun RenameProfileDialog(
+internal fun EditProfileDialog(
     profile: VpnProfileMeta,
-    onConfirm: (String) -> Unit,
+    onConfirm: (name: String, country: String, timeZone: String, language: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var input by remember(profile.id) { mutableStateOf(profile.name) }
+    var name by remember(profile.id) { mutableStateOf(profile.name) }
+    var country by remember(profile.id) { mutableStateOf(profile.country) }
+    var timeZone by remember(profile.id) { mutableStateOf(profile.timeZone) }
+    var language by remember(profile.id) { mutableStateOf(profile.language) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Ganti nama profil") },
+        title = { Text("Edit profil VPN") },
         text = {
-            OutlinedTextField(
-                input,
-                { input = it },
-                label = { Text("Nama profil") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Endpoint: ${profile.endpoint}")
+                if (profile.source.name == "DRIVE") {
+                    Text(
+                        "Profil ini berasal dari Google Drive. Metadata dari file sidecar " +
+                            "Drive dapat menimpa perubahan ini pada sinkronisasi berikutnya.",
+                    )
+                }
+                OutlinedTextField(
+                    name, { name = it }, label = { Text("Nama profil") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    country, { country = it }, label = { Text("Negara") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    timeZone, { timeZone = it }, label = { Text("Timezone halaman") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    language, { language = it }, label = { Text("Bahasa halaman") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth(),
+                )
+            }
         },
         confirmButton = {
             TextButton(
-                onClick = { onConfirm(input); onDismiss() },
+                onClick = { onConfirm(name, country, timeZone, language); onDismiss() },
                 modifier = Modifier.heightIn(min = 48.dp),
             ) { Text("Simpan") }
         },
@@ -151,13 +175,26 @@ internal fun RenameProfileDialog(
 @Composable
 internal fun DeleteProfileDialog(
     profile: VpnProfileMeta,
+    isActive: Boolean,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Hapus profil VPN?") },
-        text = { Text("Profil “${profile.name}” dan config terenkripsinya akan dihapus.") },
+        text = {
+            Text(
+                "Profil “${profile.name}” dan config terenkripsinya akan dihapus." +
+                    if (isActive) {
+                        " Profil ini sedang aktif/terpilih: tunnel akan dihentikan dan " +
+                            "trafik tetap diblokir (fail-closed) sampai Anda memilih " +
+                            "profil lain atau mematikan VPN. Aplikasi tidak akan diam-diam " +
+                            "memakai IP langsung."
+                    } else {
+                        ""
+                    },
+            )
+        },
         confirmButton = {
             TextButton(
                 onClick = { onConfirm(); onDismiss() },

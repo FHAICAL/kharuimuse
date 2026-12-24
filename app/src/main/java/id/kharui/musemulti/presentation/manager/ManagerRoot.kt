@@ -81,7 +81,7 @@ import id.kharui.musemulti.presentation.manager.components.MediaPermissionsDialo
 import id.kharui.musemulti.presentation.manager.components.OperationsActions
 import id.kharui.musemulti.presentation.manager.components.PendingImport
 import id.kharui.musemulti.presentation.manager.components.PinDialog
-import id.kharui.musemulti.presentation.manager.components.RenameProfileDialog
+import id.kharui.musemulti.presentation.manager.components.EditProfileDialog
 import id.kharui.musemulti.presentation.manager.components.RouteActions
 import id.kharui.musemulti.presentation.manager.components.UpdateDialog
 import id.kharui.musemulti.presentation.manager.components.formatBytes
@@ -153,7 +153,7 @@ fun ManagerRoot(
 
     var pendingImport by remember { mutableStateOf<PendingImport?>(null) }
     var reimportTarget by remember { mutableStateOf<VpnProfileMeta?>(null) }
-    var renameProfile by remember { mutableStateOf<VpnProfileMeta?>(null) }
+    var editProfile by remember { mutableStateOf<VpnProfileMeta?>(null) }
     var deleteProfile by remember { mutableStateOf<VpnProfileMeta?>(null) }
     var leakText by remember { mutableStateOf<String?>(null) }
     var ipRiskLoading by remember { mutableStateOf(false) }
@@ -589,7 +589,7 @@ fun ManagerRoot(
             refresh()
             if (settings.vpnDesiredOn) beginConnect(profile)
         },
-        onRenameProfile = { renameProfile = it },
+        onEditProfile = { editProfile = it },
         onReimportProfile = {
             reimportTarget = it
             importConfLauncher.launch(arrayOf("*/*"))
@@ -878,6 +878,11 @@ fun ManagerRoot(
                     endpoint = pending.endpoint,
                     createdAt = existing?.createdAt ?: System.currentTimeMillis(),
                     lastUsedAt = existing?.lastUsedAt ?: 0L,
+                    source = existing?.source ?: id.kharui.musemulti.domain.model.VpnProfileSource.MANUAL,
+                    driveFileId = existing?.driveFileId,
+                    driveModifiedTime = existing?.driveModifiedTime,
+                    driveMd5Checksum = existing?.driveMd5Checksum,
+                    driveBindingId = existing?.driveBindingId,
                 )
                 runCatching { container.vpnProfileStore.add(meta, pending.confText) }
                     .onSuccess {
@@ -897,25 +902,31 @@ fun ManagerRoot(
         )
     }
 
-    renameProfile?.let { profile ->
-        RenameProfileDialog(
+    editProfile?.let { profile ->
+        EditProfileDialog(
             profile = profile,
-            onConfirm = { input ->
+            onConfirm = { name, country, timeZone, language ->
                 container.vpnProfileStore.updateMeta(
                     profile.copy(
-                        name = WgConfParser.sanitizeProfileName(input, profile.name),
+                        name = WgConfParser.sanitizeProfileName(name, profile.name),
+                        country = country.trim(),
+                        timeZone = PrivacyIsolation.sanitizeTimeZone(timeZone, profile.timeZone),
+                        language = PrivacyIsolation.sanitizeLanguage(language, profile.language),
                     ),
                 )
-                renameProfile = null
+                editProfile = null
                 refresh()
+                message("Metadata profil VPN diperbarui.")
             },
-            onDismiss = { renameProfile = null },
+            onDismiss = { editProfile = null },
         )
     }
 
     deleteProfile?.let { profile ->
         DeleteProfileDialog(
             profile = profile,
+            isActive = profile.id == settings.selectedProfileId ||
+                profile.id == routeState.profileId,
             onConfirm = {
                 routeController?.onProfileDeleted(profile.id)
                 container.vpnProfileStore.delete(profile.id)

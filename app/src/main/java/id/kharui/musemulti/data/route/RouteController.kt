@@ -205,17 +205,25 @@ class RouteController(
 
     fun onProfileDeleted(profileId: String) {
         val currentSettings = settings.load()
-        if (currentSettings.selectedProfileId == profileId) {
+        val wasSelected = currentSettings.selectedProfileId == profileId
+        val wasActive = _state.value.profileId == profileId || pendingProfile?.id == profileId
+        if (!wasSelected && !wasActive) return
+        if (wasSelected) {
             settings.update { it.copy(selectedProfileId = null) }
-            if (currentSettings.vpnDesiredOn) {
-                dispatch(RouteEvent.ConnectStart(null, null, lastDirectIp))
-                executor.execute {
-                    intentionalStop = true
-                    tunnel.stop()
-                    intentionalStop = false
-                }
-                fail("Profil VPN aktif dihapus. Trafik diblokir. Pilih profil lain atau matikan VPN.")
+        }
+        if (currentSettings.vpnDesiredOn || _state.value.desiredOn) {
+            // Profil aktif dihapus manual/Drive: hentikan tunnel dan tetap
+            // fail-closed. Jangan diam-diam beralih ke IP langsung.
+            pendingProfile = null
+            pendingRollback = null
+            monitorGeneration = -1L
+            dispatch(RouteEvent.ConnectStart(null, null, lastDirectIp))
+            executor.execute {
+                intentionalStop = true
+                tunnel.stop()
+                intentionalStop = false
             }
+            fail("Profil VPN aktif dihapus. Trafik diblokir. Pilih profil lain atau matikan VPN.")
         }
     }
 

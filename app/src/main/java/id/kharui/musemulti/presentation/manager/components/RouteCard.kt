@@ -53,7 +53,7 @@ data class RouteActions(
     val onToggle: (Boolean) -> Unit,
     val onImport: () -> Unit,
     val onSelectProfile: (VpnProfileMeta) -> Unit,
-    val onRenameProfile: (VpnProfileMeta) -> Unit,
+    val onEditProfile: (VpnProfileMeta) -> Unit,
     val onReimportProfile: (VpnProfileMeta) -> Unit,
     val onDeleteProfile: (VpnProfileMeta) -> Unit,
     val onRetry: () -> Unit,
@@ -111,7 +111,7 @@ internal fun RouteCard(
                 OutlinedButton(
                     onClick = actions.onImport,
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                ) { Text("Impor .conf", maxLines = 1) }
+                ) { Text("Tambah profil (.conf)", maxLines = 1) }
                 OutlinedButton(
                     onClick = actions.onLeakTest,
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
@@ -176,6 +176,16 @@ internal fun RouteCard(
                 }
                 null -> Unit
             }
+            Text(
+                "Profil / server VPN",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                "Ketuk Kelola untuk memilih/mengaktifkan, mengedit nama dan metadata, " +
+                    "mengimpor ulang config, atau menghapus profil.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             if (profiles.isEmpty()) {
                 Text(
                     "Belum ada profil VPN. Impor file WireGuard .conf untuk mulai.",
@@ -222,11 +232,11 @@ internal fun RouteCard(
                             modifier = Modifier.heightIn(min = 48.dp),
                         ) { Text("Kelola") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("Pilih profil") }, onClick = {
+                            DropdownMenuItem(text = { Text("Pilih & aktifkan") }, onClick = {
                                 menu = false; actions.onSelectProfile(profile)
                             })
-                            DropdownMenuItem(text = { Text("Ganti nama") }, onClick = {
-                                menu = false; actions.onRenameProfile(profile)
+                            DropdownMenuItem(text = { Text("Edit nama & metadata") }, onClick = {
+                                menu = false; actions.onEditProfile(profile)
                             })
                             DropdownMenuItem(text = { Text("Impor ulang .conf") }, onClick = {
                                 menu = false; actions.onReimportProfile(profile)
