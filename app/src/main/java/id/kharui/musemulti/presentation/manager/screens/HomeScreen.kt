@@ -42,6 +42,8 @@ import id.kharui.musemulti.presentation.manager.HomeSummary
 import id.kharui.musemulti.presentation.manager.HomeWarning
 import id.kharui.musemulti.presentation.manager.ManagerUiState
 import id.kharui.musemulti.presentation.manager.routeStatusLabel
+import id.kharui.musemulti.presentation.theme.OnWarningContainer
+import id.kharui.musemulti.presentation.theme.WarningContainer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -123,7 +125,7 @@ internal fun HomeScreen(
                         containerColor = if (failClosed) {
                             MaterialTheme.colorScheme.errorContainer
                         } else {
-                            MaterialTheme.colorScheme.surfaceVariant
+                            WarningContainer
                         },
                     ),
                 ) {
@@ -137,7 +139,7 @@ internal fun HomeScreen(
                             tint = if (failClosed) {
                                 MaterialTheme.colorScheme.onErrorContainer
                             } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                                OnWarningContainer
                             },
                             modifier = Modifier.size(24.dp),
                         )
@@ -159,7 +161,7 @@ internal fun HomeScreen(
                             color = if (failClosed) {
                                 MaterialTheme.colorScheme.onErrorContainer
                             } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                                OnWarningContainer
                             },
                         )
                     }

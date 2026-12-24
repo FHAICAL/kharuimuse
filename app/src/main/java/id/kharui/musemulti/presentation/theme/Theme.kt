@@ -1,66 +1,88 @@
 package id.kharui.musemulti.presentation.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
+import android.app.Activity
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowInsetsControllerCompat
 
-private val DarkScheme = darkColorScheme(
-    primary = DarkPrimary,
-    onPrimary = DarkOnPrimary,
-    primaryContainer = DarkPrimaryContainer,
-    onPrimaryContainer = DarkOnPrimaryContainer,
-    secondary = DarkSecondary,
-    tertiary = DarkTertiary,
-    background = DarkBackground,
-    surface = DarkSurface,
-    surfaceVariant = DarkSurfaceVariant,
-    onBackground = DarkOnBackground,
-    onSurface = DarkOnSurface,
-    onSurfaceVariant = DarkOnSurfaceVariant,
-    error = DarkError,
-)
-
-private val LightScheme = lightColorScheme(
+/**
+ * Satu-satunya skema warna KharuiMuse.
+ *
+ * Sengaja dinyatakan lengkap, bukan hanya role dasar, agar tombol, chip,
+ * segmented control, switch, text field, dialog, menu, snackbar, badge,
+ * progress, dan state selected/disabled/error Material 3 tidak mengambil
+ * warna turunan yang menyimpang dari palet biru-abu-putih.
+ */
+internal val KharuiLightColorScheme = lightColorScheme(
     primary = LightPrimary,
     onPrimary = LightOnPrimary,
     primaryContainer = LightPrimaryContainer,
     onPrimaryContainer = LightOnPrimaryContainer,
+    inversePrimary = LightInversePrimary,
     secondary = LightSecondary,
+    onSecondary = LightOnSecondary,
+    secondaryContainer = LightSecondaryContainer,
+    onSecondaryContainer = LightOnSecondaryContainer,
     tertiary = LightTertiary,
+    onTertiary = LightOnTertiary,
+    tertiaryContainer = LightTertiaryContainer,
+    onTertiaryContainer = LightOnTertiaryContainer,
     background = LightBackground,
-    surface = LightSurface,
-    surfaceVariant = LightSurfaceVariant,
     onBackground = LightOnBackground,
+    surface = LightSurface,
     onSurface = LightOnSurface,
+    surfaceVariant = LightSurfaceVariant,
     onSurfaceVariant = LightOnSurfaceVariant,
+    surfaceTint = LightPrimary,
+    inverseSurface = LightInverseSurface,
+    inverseOnSurface = LightInverseOnSurface,
     error = LightError,
+    onError = LightOnError,
+    errorContainer = LightErrorContainer,
+    onErrorContainer = LightOnErrorContainer,
+    outline = LightOutline,
+    outlineVariant = LightOutlineVariant,
+    scrim = LightScrim,
+    surfaceBright = LightSurfaceBright,
+    surfaceDim = LightSurfaceDim,
+    surfaceContainerLowest = LightSurfaceContainerLowest,
+    surfaceContainerLow = LightSurfaceContainerLow,
+    surfaceContainer = LightSurfaceContainer,
+    surfaceContainerHigh = LightSurfaceContainerHigh,
+    surfaceContainerHighest = LightSurfaceContainerHighest,
 )
 
 /**
- * Tema Material 3 KharuiMuse.
+ * Tema Material 3 KharuiMuse: selalu terang.
  *
- * Aplikasi ini default-nya GELAP (identitas sejak versi Java); parameter
- * [darkTheme] sengaja default `true`, bukan mengikuti sistem, agar sesi
- * WebView dan layar manager konsisten. Skema terang tetap disediakan.
+ * Tidak ada parameter dark/system dan tidak ada toggle. Status bar serta
+ * navigation bar dipaksa memakai ikon gelap di atas permukaan terang agar
+ * tetap terbaca walaupun perangkat sedang memakai dark mode sistem.
  */
 @Composable
 fun KharuiMuseTheme(
-    darkTheme: Boolean = true,
     content: @Composable () -> Unit,
 ) {
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            window.statusBarColor = LightBackground.toArgb()
+            window.navigationBarColor = LightSurface.toArgb()
+            WindowInsetsControllerCompat(window, view).apply {
+                isAppearanceLightStatusBars = true
+                isAppearanceLightNavigationBars = true
+            }
+        }
+    }
+
     MaterialTheme(
-        colorScheme = if (darkTheme) DarkScheme else LightScheme,
+        colorScheme = KharuiLightColorScheme,
         typography = KharuiTypography,
         content = content,
     )
-}
-
-/** Varian mengikuti sistem — disediakan bila suatu saat dibutuhkan. */
-@Composable
-fun KharuiMuseThemeSystem(
-    content: @Composable () -> Unit,
-) {
-    KharuiMuseTheme(darkTheme = isSystemInDarkTheme(), content = content)
 }

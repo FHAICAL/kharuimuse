@@ -26,7 +26,7 @@ Clean Architecture + MVVM. Semua kode ditulis ulang; yang dipertahankan adalah
 
 **UI/UX**
 - Material Design 3 penuh: `Scaffold`, `TopAppBar`, `ExtendedFloatingActionButton` "Tambah Akun", `Card`, `AlertDialog`, `OutlinedTextField` dengan `isError` + `supportingText`, `SnackbarHost`, `DropdownMenu`.
-- Tema brand yang sama (seed violet `#7C6CFF`, default gelap) kini dinyatakan sebagai skema warna Material 3 lengkap, plus skema terang.
+- Tema aplikasi light-only biru profesional, abu-abu slate, dan putih/off-white selaras ikon K Route; tidak mengikuti dark mode sistem dan tidak menyediakan toggle dark.
 - Kartu akun informatif: lingkaran avatar berisi inisial alias + badge nomor slot, tanggal pembuatan format Indonesia (`d MMM yyyy`, locale `id-ID`), dan chevron. Aksi Ganti Nama/Hapus bisa dijangkau dua cara: tombol overflow (⋮) atau tekan-lama pada kartu.
 - State UI eksplisit untuk semua kondisi: **Loading** (indikator progres), **Empty** (ikon + penjelasan + tombol Tambah Akun), **Error** (pesan + tombol Coba Lagi), **Content** (daftar akun).
 - Validasi form: rename dengan nama kosong ditolak dan errornya tampil di field itu sendiri; menambah akun ke-51 ditolak dengan snackbar "Sudah penuh: maksimal 50 akun."; alias kosong saat menambah tetap memakai nama default "Akun N" (perilaku lama).
@@ -219,3 +219,13 @@ halaman, unduhan, kunci aplikasi, backup, pembaruan, notifikasi VPN):
   verifikasi restricted scope adalah Google Picker + `drive.file`, tetapi
   otomatisasinya lebih terbatas (pengguna memilih file/folder lewat
   Picker dan akses hanya ke file yang dipilih/dibuat aplikasi).
+
+
+## v2.3.1 — Light theme saja (versionCode 19)
+
+Seluruh UI manager Compose, layar kunci, chrome sesi native, dialog/menu
+native, splash/window, serta status/navigation bar memakai palet terang
+biru `#1D55B8`, slate `#465A78`, dan putih/off-white. Aplikasi tidak lagi
+menyediakan skema gelap atau mengikuti dark mode sistem. Konten website
+Muse di WebView tidak dipaksa berubah. Package, label, ikon, dan signer
+standar tetap sama agar APK dapat dipasang menimpa v2.3.0/v2.2.2.

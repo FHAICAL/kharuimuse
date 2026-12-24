@@ -47,6 +47,8 @@ import id.kharui.musemulti.domain.model.RouteStatus
 import id.kharui.musemulti.domain.model.VpnProfileMeta
 import id.kharui.musemulti.domain.model.VpnProfileSource
 import id.kharui.musemulti.presentation.manager.routeStatusLabel
+import id.kharui.musemulti.presentation.theme.Success
+import id.kharui.musemulti.presentation.theme.Warning
 
 /** Aksi jalur internet yang disediakan root coordinator ke layar Internet. */
 data class RouteActions(
@@ -91,7 +93,12 @@ internal fun RouteCard(
                     Text("Jalur Internet", style = MaterialTheme.typography.titleMedium)
                     Text(
                         routeStatusLabel(routeStatus),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = when (routeStatus) {
+                            RouteStatus.CONNECTED -> Success
+                            RouteStatus.CONNECTING -> Warning
+                            RouteStatus.FAILED -> MaterialTheme.colorScheme.error
+                            RouteStatus.DIRECT -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     )
                 }
                 Switch(checked = desiredOn, onCheckedChange = actions.onToggle)
@@ -272,7 +279,11 @@ private fun IpRiskResultContent(
                     Text(
                         report.score.toString(),
                         style = MaterialTheme.typography.displaySmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = when {
+                            report.score >= 80 -> Success
+                            report.score >= 50 -> Warning
+                            else -> MaterialTheme.colorScheme.error
+                        },
                     )
                     Text(
                         "/100",
@@ -334,7 +345,7 @@ private fun IpRiskResultContent(
                     "Peringatan: snapshot IPRisk sudah lebih dari 24 jam. " +
                         "Skor dapat berubah setelah laporan diperbarui.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    color = Warning,
                 )
             }
             Text(

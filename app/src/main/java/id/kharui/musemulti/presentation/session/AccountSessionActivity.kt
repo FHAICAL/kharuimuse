@@ -10,6 +10,8 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -43,6 +45,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -99,6 +102,12 @@ abstract class AccountSessionActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         WebViewDataDirectory.applyOnce(slot)
         super.onCreate(savedInstanceState)
+        window.statusBarColor = SESSION_BACKGROUND
+        window.navigationBarColor = SESSION_SURFACE
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
+        }
 
         val alias = container.registryDataSource.aliasFor(slot)
         routeState = container.routeStateStore.effectiveForSession()
@@ -141,9 +150,16 @@ abstract class AccountSessionActivity : ComponentActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
-            setBackgroundColor(Color.rgb(23, 23, 31))
+            setBackgroundColor(SESSION_BACKGROUND)
         }
         content.addView(buildTopBar(alias))
+        content.addView(View(this).apply {
+            setBackgroundColor(SESSION_OUTLINE_VARIANT)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(1),
+            )
+        })
         val view = createWebView(wipe)
         view.layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -153,7 +169,7 @@ abstract class AccountSessionActivity : ComponentActivity() {
         content.addView(view)
 
         val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.rgb(23, 23, 31))
+            setBackgroundColor(SESSION_BACKGROUND)
             addView(content)
         }
         blockedOverlay = buildBlockedOverlay()
@@ -190,7 +206,7 @@ abstract class AccountSessionActivity : ComponentActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             )
             setPadding(dp(16), dp(8), dp(8), dp(8))
-            setBackgroundColor(Color.rgb(23, 23, 31))
+            setBackgroundColor(SESSION_SURFACE)
         }
         val titleColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -198,12 +214,12 @@ abstract class AccountSessionActivity : ComponentActivity() {
         }
         titleColumn.addView(TextView(this).apply {
             text = alias
-            setTextColor(Color.WHITE)
+            setTextColor(SESSION_ON_SURFACE)
             textSize = 17f
             maxLines = 1
         })
         routeIndicator = TextView(this).apply {
-            setTextColor(Color.rgb(199, 191, 255))
+            setTextColor(SESSION_PRIMARY)
             textSize = 11f
             maxLines = 1
         }
@@ -227,16 +243,16 @@ abstract class AccountSessionActivity : ComponentActivity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(dp(28), dp(28), dp(28), dp(28))
-            setBackgroundColor(Color.rgb(23, 23, 31))
+            setBackgroundColor(SESSION_BACKGROUND)
             visibility = View.GONE
             addView(TextView(this@AccountSessionActivity).apply {
                 text = "Trafik diblokir"
-                setTextColor(Color.WHITE)
+                setTextColor(SESSION_ON_SURFACE)
                 textSize = 22f
                 gravity = Gravity.CENTER
             })
             blockedMessage = TextView(this@AccountSessionActivity).apply {
-                setTextColor(Color.rgb(210, 210, 220))
+                setTextColor(SESSION_ON_SURFACE_VARIANT)
                 textSize = 15f
                 gravity = Gravity.CENTER
                 setPadding(0, dp(12), 0, dp(20))
@@ -244,6 +260,11 @@ abstract class AccountSessionActivity : ComponentActivity() {
             addView(blockedMessage)
             addView(Button(this@AccountSessionActivity).apply {
                 text = "Kembali ke pengelola"
+                isAllCaps = false
+                setTextColor(SESSION_ON_PRIMARY)
+                background = primaryButtonBackground()
+                minHeight = dp(48)
+                setPadding(dp(20), dp(10), dp(20), dp(10))
                 setOnClickListener { finish() }
             })
         }
@@ -252,10 +273,46 @@ abstract class AccountSessionActivity : ComponentActivity() {
     private fun barButton(label: String, onClick: () -> Unit): TextView {
         return TextView(this).apply {
             text = label
-            setTextColor(Color.rgb(199, 191, 255))
-            textSize = 15f
-            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setTextColor(SESSION_PRIMARY)
+            textSize = 18f
+            gravity = Gravity.CENTER
+            minWidth = dp(48)
+            minHeight = dp(48)
+            isFocusable = true
+            isClickable = true
+            val selectable = android.util.TypedValue()
+            if (theme.resolveAttribute(
+                    android.R.attr.selectableItemBackgroundBorderless,
+                    selectable,
+                    true,
+                )
+            ) {
+                setBackgroundResource(selectable.resourceId)
+            }
             setOnClickListener { onClick() }
+        }
+    }
+
+    private fun primaryButtonBackground(): StateListDrawable {
+        fun shape(color: Int) = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(24).toFloat()
+            setColor(color)
+        }
+        return StateListDrawable().apply {
+            addState(
+                intArrayOf(-android.R.attr.state_enabled),
+                shape(SESSION_DISABLED_CONTAINER),
+            )
+            addState(
+                intArrayOf(android.R.attr.state_pressed),
+                shape(SESSION_PRIMARY_PRESSED),
+            )
+            addState(
+                intArrayOf(android.R.attr.state_focused),
+                shape(SESSION_PRIMARY_PRESSED),
+            )
+            addState(intArrayOf(), shape(SESSION_PRIMARY))
         }
     }
 
@@ -321,6 +378,10 @@ abstract class AccountSessionActivity : ComponentActivity() {
         val input = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
             hint = "PIN"
+            setTextColor(SESSION_ON_SURFACE)
+            setHintTextColor(SESSION_ON_SURFACE_VARIANT)
+            setBackgroundColor(SESSION_SURFACE)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
         }
         AlertDialog.Builder(this)
             .setTitle("KharuiMuse terkunci")
@@ -356,6 +417,7 @@ abstract class AccountSessionActivity : ComponentActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun configureWebView(view: WebView, isPopup: Boolean) {
+        view.setBackgroundColor(SESSION_SURFACE)
         with(view.settings) {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -878,6 +940,14 @@ abstract class AccountSessionActivity : ComponentActivity() {
     }
 
     private fun applyRouteState(initial: Boolean) {
+        routeIndicator.setTextColor(
+            when (routeState.status) {
+                RouteStatus.CONNECTED -> SESSION_SUCCESS
+                RouteStatus.CONNECTING -> SESSION_WARNING
+                RouteStatus.FAILED -> SESSION_ERROR
+                RouteStatus.DIRECT -> SESSION_ON_SURFACE_VARIANT
+            },
+        )
         routeIndicator.text = when (routeState.status) {
             RouteStatus.DIRECT -> "Langsung • IP asli"
             RouteStatus.CONNECTING -> "VPN menyambung • diblokir"
@@ -998,6 +1068,21 @@ abstract class AccountSessionActivity : ComponentActivity() {
   }, true);
 })();
 """
+        // Chrome sesi native memakai palet light yang sama dengan Compose.
+        // Konten website di WebView tidak diubah.
+        private val SESSION_BACKGROUND = Color.rgb(247, 249, 252)
+        private val SESSION_SURFACE = Color.WHITE
+        private val SESSION_ON_SURFACE = Color.rgb(22, 32, 51)
+        private val SESSION_ON_SURFACE_VARIANT = Color.rgb(67, 83, 106)
+        private val SESSION_PRIMARY = Color.rgb(29, 85, 184)
+        private val SESSION_PRIMARY_PRESSED = Color.rgb(23, 69, 143)
+        private val SESSION_ON_PRIMARY = Color.WHITE
+        private val SESSION_DISABLED_CONTAINER = Color.rgb(214, 225, 238)
+        private val SESSION_OUTLINE_VARIANT = Color.rgb(195, 206, 221)
+        private val SESSION_SUCCESS = Color.rgb(20, 108, 67)
+        private val SESSION_WARNING = Color.rgb(122, 74, 0)
+        private val SESSION_ERROR = Color.rgb(179, 38, 30)
+
         const val HOME_URL = "https://muse.ai"
         private const val BRIDGE_NAME = "KharuiDL"
         private const val REQUEST_STORAGE = 7

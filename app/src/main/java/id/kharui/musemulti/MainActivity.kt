@@ -15,6 +15,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -131,6 +132,11 @@ private fun LockScreen(
 ) {
     var pin by androidx.compose.runtime.remember { mutableStateOf("") }
     var error by androidx.compose.runtime.remember { mutableStateOf<String?>(null) }
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+    ) {
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -156,5 +162,6 @@ private fun LockScreen(
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = onBiometric) { Text("Gunakan biometrik") }
         }
+    }
     }
 }

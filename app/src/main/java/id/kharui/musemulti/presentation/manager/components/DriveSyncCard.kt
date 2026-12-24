@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import id.kharui.musemulti.data.drive.DriveFolderMeta
 import id.kharui.musemulti.data.drive.DriveSyncConfig
+import id.kharui.musemulti.presentation.theme.Warning
 
 /** State tampilan sinkronisasi Google Drive (dari settings + state root). */
 data class DriveSyncUiState(
@@ -158,7 +159,7 @@ internal fun DriveSyncCard(
                 Text(
                     warning,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    color = Warning,
                 )
             }
             state.error?.let {
