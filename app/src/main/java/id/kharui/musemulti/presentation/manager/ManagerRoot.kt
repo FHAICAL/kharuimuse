@@ -719,7 +719,7 @@ fun ManagerRoot(
         },
         bottomBar = {
             NavigationBar {
-                BottomDestination.entries.forEach { destination ->
+                BottomDestination.values().forEach { destination ->
                     NavigationBarItem(
                         selected = destination == selectedDestination,
                         onClick = { navigateTopLevel(destination) },

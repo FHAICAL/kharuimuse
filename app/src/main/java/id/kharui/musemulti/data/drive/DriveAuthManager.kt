@@ -104,7 +104,7 @@ class DriveAuthManager(context: Context) {
             // DEVELOPER_ERROR: OAuth Android client belum cocok.
             10 -> "OAuth Google belum cocok untuk aplikasi ini (DEVELOPER_ERROR). " +
                 "Periksa di Google Cloud: Drive API aktif, consent screen External/Testing " +
-                "dengan test user ${DriveSyncConfig.OWNER_EMAIL}, scope drive.readonly, dan " +
+                "dengan test user akun Google yang akan dipakai, scope drive.readonly, dan " +
                 "Android OAuth client untuk package id.kharui.musemulti dengan SHA-1 " +
                 "sertifikat yang dipakai menandatangani APK ini."
             7 -> "Tidak ada koneksi jaringan untuk otorisasi Google. Periksa koneksi lalu coba lagi."

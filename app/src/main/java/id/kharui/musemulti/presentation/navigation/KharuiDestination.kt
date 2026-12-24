@@ -43,7 +43,7 @@ enum class BottomDestination(
  */
 fun bottomDestinationForRoute(route: String?): BottomDestination? = when (route) {
     Routes.PRIVACY -> BottomDestination.SETTINGS
-    else -> BottomDestination.entries.firstOrNull { it.route == route }
+    else -> BottomDestination.values().firstOrNull { it.route == route }
 }
 
 /** Judul TopAppBar untuk [route] saat ini. */

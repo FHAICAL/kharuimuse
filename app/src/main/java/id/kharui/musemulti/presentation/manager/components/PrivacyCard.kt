@@ -142,7 +142,7 @@ private fun ModeRow(label: String, mode: IsolationMode, onChange: (IsolationMode
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            IsolationMode.entries.forEach { entry ->
+            IsolationMode.values().forEach { entry ->
                 val buttonModifier = Modifier.weight(1f).height(48.dp)
                 val entryLabel = when (entry) {
                     IsolationMode.AUTO -> "Otomatis"
