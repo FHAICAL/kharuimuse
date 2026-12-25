@@ -26,25 +26,88 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build debug APK
-        run: gradle assembleDebug --stacktrace
+      - name: Wajibkan secrets signing stabil
+        env:
+          KHARUIMUSE_KEYSTORE_B64: ${{ secrets.KHARUIMUSE_KEYSTORE_B64 }}
+          KHARUIMUSE_KEYSTORE_PASSWORD: ${{ secrets.KHARUIMUSE_KEYSTORE_PASSWORD }}
+          KHARUIMUSE_KEY_ALIAS: ${{ secrets.KHARUIMUSE_KEY_ALIAS }}
+          KHARUIMUSE_KEY_PASSWORD: ${{ secrets.KHARUIMUSE_KEY_PASSWORD }}
+        run: |
+          missing=0
+          for name in KHARUIMUSE_KEYSTORE_B64 KHARUIMUSE_KEYSTORE_PASSWORD KHARUIMUSE_KEY_ALIAS KHARUIMUSE_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Secret $name belum terpasang; build update dibatalkan."
+              missing=1
+            fi
+          done
+          test "$missing" -eq 0
+          printf '%s' "$KHARUIMUSE_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/kharuimuse-release.p12"
+          chmod 600 "$RUNNER_TEMP/kharuimuse-release.p12"
+          echo "KHARUIMUSE_KEYSTORE_PATH=$RUNNER_TEMP/kharuimuse-release.p12" >> "$GITHUB_ENV"
 
-      - name: Siapkan nama APK yang rapi
-        run: cp app/build/outputs/apk/debug/app-debug.apk KharuiMuse.apk
+      - name: Unit test dan build release stable-signed
+        env:
+          KHARUIMUSE_KEYSTORE_PASSWORD: ${{ secrets.KHARUIMUSE_KEYSTORE_PASSWORD }}
+          KHARUIMUSE_KEY_ALIAS: ${{ secrets.KHARUIMUSE_KEY_ALIAS }}
+          KHARUIMUSE_KEY_PASSWORD: ${{ secrets.KHARUIMUSE_KEY_PASSWORD }}
+        run: |
+          gradle testDebugUnitTest assembleRelease --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk KharuiMuse.apk
 
-      - name: Upload APK artifact
+      - name: Verifikasi signer dan buat update.json
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          "$BUILD_TOOLS/zipalign" -c 4 KharuiMuse.apk
+          "$BUILD_TOOLS/apksigner" verify --print-certs KharuiMuse.apk > signer.txt
+          EXPECTED="87d8341da245e0f4044744e59912ff53b39be8644a1775c54fc8dc3b52cc9ac2"
+          grep -qi "Signer #1 certificate SHA-256 digest: $EXPECTED" signer.txt || {
+            echo "::error::Signer APK bukan signer stabil KharuiMuse; publish dibatalkan."
+            exit 1
+          }
+          BADGING="$("$BUILD_TOOLS/aapt2" dump badging KharuiMuse.apk | head -1)"
+          echo "$BADGING"
+          VERSION_CODE="$(printf '%s' "$BADGING" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")"
+          VERSION_NAME="$(printf '%s' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+          test -n "$VERSION_CODE" && test -n "$VERSION_NAME"
+          APK_SIZE="$(stat -c%s KharuiMuse.apk)"
+          SHA256="$(sha256sum KharuiMuse.apk | awk '{print $1}')"
+          PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          python3 - "$VERSION_CODE" "$VERSION_NAME" "$APK_SIZE" "$SHA256" "$PUBLISHED_AT" <<'PY'
+          import json, sys
+          version_code, version_name, apk_size, sha256, published_at = sys.argv[1:]
+          metadata = {
+              "versionCode": int(version_code),
+              "versionName": version_name,
+              "apkFileName": "KharuiMuse.apk",
+              "apkSize": int(apk_size),
+              "sha256": sha256,
+              "releaseNotes": f"KharuiMuse {version_name}: update otomatis aman dari GitHub dengan verifikasi checksum dan tanda tangan.",
+              "publishedAt": published_at,
+          }
+          with open("update.json", "w", encoding="utf-8") as f:
+              json.dump(metadata, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+          PY
+          cat update.json
+
+      - name: Upload artifact release
         uses: actions/upload-artifact@v4
         with:
-          name: KharuiMuse-debug-apk
-          path: KharuiMuse.apk
+          name: KharuiMuse-release
+          path: |
+            KharuiMuse.apk
+            update.json
           if-no-files-found: error
 
-      - name: Terbitkan ke Release "build-terbaru"
+      - name: Terbitkan kanal update ke Release "build-terbaru"
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-terbaru
           name: KharuiMuse — build terbaru
-          body: APK hasil build otomatis terbaru dari branch main. Unduh berkas KharuiMuse.apk di bawah, lalu instal di perangkat.
+          body: Kanal update resmi KharuiMuse. Aplikasi membaca update.json, memverifikasi SHA-256 dan tanda tangan APK, lalu membuka installer Android setelah pengguna menyetujui.
           prerelease: true
-          files: KharuiMuse.apk
-          
+          files: |
+            KharuiMuse.apk
+            update.json
