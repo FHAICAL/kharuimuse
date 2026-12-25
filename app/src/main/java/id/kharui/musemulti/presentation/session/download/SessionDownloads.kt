@@ -27,6 +27,7 @@ object SessionDownloads {
             "try{var l=window.__khLastDownload;" +
             "if(l&&(Date.now()-l.ts)<30000&&(!l.url||l.url===url)){hint=l.name||'';}}catch(e){}" +
             "function done(b){" +
+            "if(window.__khSaveBlob){window.__khSaveBlob(b,hint||'unduhan');return;}" +
             "var reader=new FileReader();" +
             "reader.onload=function(){" +
             "var dataUrl=reader.result;" +

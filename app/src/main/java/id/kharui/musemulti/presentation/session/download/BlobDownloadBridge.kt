@@ -17,6 +17,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Jembatan blob:/data:. Activity memasang gate rute/host sebelum unduhan;
@@ -32,6 +34,15 @@ class BlobDownloadBridge(
     private val appContext: Context = context.applicationContext
     private val scope = CoroutineScope(Dispatchers.IO)
 
+    private data class ChunkedDownload(
+        val filename: String?,
+        val mimeType: String?,
+        val totalSize: Long,
+        val file: File,
+    )
+
+    private val chunkedDownloads = ConcurrentHashMap<String, ChunkedDownload>()
+
     @JavascriptInterface
     fun save(filename: String?, mimeType: String?, base64: String) {
         if (!canDownload()) {
@@ -40,27 +51,90 @@ class BlobDownloadBridge(
         }
         scope.launch {
             val message = try {
-                val bytes = Base64.decode(base64, Base64.DEFAULT)
-                val requested = if (filename.isNullOrBlank() || filename == "unduhan") null else filename
-                val name = DownloadNames.fileName(null, requested?.let { "attachment; filename=\"$it\"" }, mimeType)
-                val saved = saveToMediaStore(name, mimeType, bytes)
-                RecentDownloadsStore(appContext).record(
-                    RecentDownloadsStore.RecentDownload(
-                        fileName = saved.first,
-                        location = saved.third,
-                        uri = saved.second.toString(),
-                        mime = mimeType,
-                        atMs = System.currentTimeMillis(),
-                        slot = slot,
-                    ),
-                )
-                AppNotifications.notifyDownload(appContext, saved.first, saved.second, mimeType)
-                "Unduhan selesai: ${saved.first}\nTersimpan di ${saved.third}"
+                saveBytes(filename, mimeType, Base64.decode(base64, Base64.DEFAULT))
             } catch (e: Exception) {
                 "Unduhan gagal: ${e.message ?: "kesalahan tidak dikenal"}"
             }
             withContext(Dispatchers.Main) { onResult(message) }
         }
+    }
+
+    /**
+     * Transfer blob besar harus dipotong: satu string base64 utuh untuk
+     * video beberapa MB melewati batas transaksi JavascriptInterface dan
+     * gagal diam-diam sebelum sampai ke aplikasi.
+     */
+    @JavascriptInterface
+    fun begin(filename: String?, mimeType: String?, totalSize: Double): String {
+        if (!canDownload()) return ""
+        val id = UUID.randomUUID().toString()
+        val dir = File(appContext.cacheDir, "download-parts").apply { mkdirs() }
+        val file = File(dir, "$id.part")
+        file.writeBytes(ByteArray(0))
+        chunkedDownloads[id] = ChunkedDownload(filename, mimeType, totalSize.toLong(), file)
+        return id
+    }
+
+    @JavascriptInterface
+    fun chunk(id: String?, base64: String?): Boolean {
+        val download = id?.let { chunkedDownloads[it] } ?: return false
+        if (base64.isNullOrEmpty()) return true
+        return try {
+            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            synchronized(download) {
+                FileOutputStream(download.file, true).use { it.write(bytes) }
+            }
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun finish(id: String?) {
+        val download = id?.let { chunkedDownloads.remove(it) } ?: run {
+            fail("sesi transfer unduhan tidak ditemukan")
+            return
+        }
+        scope.launch {
+            val message = try {
+                val bytes = download.file.readBytes()
+                if (download.totalSize > 0 && bytes.size.toLong() != download.totalSize) {
+                    throw IllegalStateException(
+                        "ukuran file tidak utuh (${bytes.size} dari ${download.totalSize} byte)",
+                    )
+                }
+                saveBytes(download.filename, download.mimeType, bytes)
+            } catch (e: Exception) {
+                "Unduhan gagal: ${e.message ?: "kesalahan tidak dikenal"}"
+            } finally {
+                download.file.delete()
+            }
+            withContext(Dispatchers.Main) { onResult(message) }
+        }
+    }
+
+    @JavascriptInterface
+    fun abort(id: String?) {
+        id?.let { chunkedDownloads.remove(it) }?.file?.delete()
+    }
+
+    private fun saveBytes(filename: String?, mimeType: String?, bytes: ByteArray): String {
+        val requested = if (filename.isNullOrBlank() || filename == "unduhan") null else filename
+        val name = DownloadNames.fileName(null, requested?.let { "attachment; filename=\"$it\"" }, mimeType)
+        val saved = saveToMediaStore(name, mimeType, bytes)
+        RecentDownloadsStore(appContext).record(
+            RecentDownloadsStore.RecentDownload(
+                fileName = saved.first,
+                location = saved.third,
+                uri = saved.second.toString(),
+                mime = mimeType,
+                atMs = System.currentTimeMillis(),
+                slot = slot,
+            ),
+        )
+        AppNotifications.notifyDownload(appContext, saved.first, saved.second, mimeType)
+        return "Unduhan selesai: ${saved.first}\nTersimpan di ${saved.third}"
     }
 
     @JavascriptInterface

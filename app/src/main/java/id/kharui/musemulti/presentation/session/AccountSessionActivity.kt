@@ -1060,17 +1060,31 @@ abstract class AccountSessionActivity : ComponentActivity() {
     if (window.__khBlobs && window.__khBlobs[u]) return;
     return origRevoke(u);
   };
-  function saveBlob(blob, name) {
+  async function saveBlob(blob, name) {
     try { KharuiDL.log('Menyimpan ' + (name || 'unduhan') + ' (' + Math.round(blob.size/1024) + ' KB)…'); } catch (e) {}
-    var reader = new FileReader();
-    reader.onload = function() {
-      var dataUrl = reader.result;
-      var b64 = dataUrl.substring(dataUrl.indexOf(',') + 1);
-      KharuiDL.save(name || 'unduhan', blob.type || '', b64);
-    };
-    reader.onerror = function() { KharuiDL.fail('Gagal membaca blob'); };
-    reader.readAsDataURL(blob);
+    var id = '';
+    try {
+      id = KharuiDL.begin(name || 'unduhan', blob.type || '', blob.size);
+      if (!id) { KharuiDL.fail('unduhan diblokir sampai VPN terbukti terhubung'); return; }
+      var chunkSize = 192 * 1024;
+      for (var offset = 0; offset < blob.size; offset += chunkSize) {
+        var buffer = await blob.slice(offset, offset + chunkSize).arrayBuffer();
+        var bytes = new Uint8Array(buffer);
+        var binary = '';
+        for (var i = 0; i < bytes.length; i += 32768) {
+          binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
+        }
+        if (!KharuiDL.chunk(id, btoa(binary))) {
+          throw new Error('potongan file gagal diterima aplikasi');
+        }
+      }
+      KharuiDL.finish(id);
+    } catch (e) {
+      try { if (id) KharuiDL.abort(id); } catch (ignored) {}
+      KharuiDL.fail('' + e);
+    }
   }
+  window.__khSaveBlob = saveBlob;
   function handleDownload(href, name) {
     try { KharuiDL.log('KharuiMuse menangkap unduhan (' + href.split(':')[0] + ')…'); } catch (e) {}
     window.__khLastDownload = { url: href, name: (name || '').trim(), ts: Date.now() };
