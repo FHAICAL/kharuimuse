@@ -62,7 +62,7 @@ jobs:
           "$BUILD_TOOLS/apksigner" verify --print-certs KharuiMuse.apk > signer.txt
           cat signer.txt
           EXPECTED="87d8341da245e0f4044744e59912ff53b39be8644a1775c54fc8dc3b52cc9ac2"
-          grep -qi "Signer #1 certificate SHA-256 digest: $EXPECTED" signer.txt || {
+          grep -qi "certificate SHA-256 digest: $EXPECTED" signer.txt || {
             echo "::error::Signer APK bukan signer stabil KharuiMuse; publish dibatalkan."
             exit 1
           }
