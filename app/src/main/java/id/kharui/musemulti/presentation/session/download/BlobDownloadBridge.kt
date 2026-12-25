@@ -64,6 +64,13 @@ class BlobDownloadBridge(
     }
 
     @JavascriptInterface
+    fun log(message: String?) {
+        val text = message?.trim().orEmpty()
+        if (text.isEmpty()) return
+        scope.launch { withContext(Dispatchers.Main) { onResult(text) } }
+    }
+
+    @JavascriptInterface
     fun requestDownload(url: String?, filename: String?) {
         val target = url?.trim().orEmpty()
         if (target.isEmpty()) return

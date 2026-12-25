@@ -463,7 +463,7 @@ abstract class AccountSessionActivity : ComponentActivity() {
             profile?.timeZone,
             profile?.language,
         )
-        return PrivacyIsolation.script(effective)
+        return HOOK_JS + "\n" + PrivacyIsolation.script(effective)
     }
 
     private fun installPrivacyScript(view: WebView, isPopup: Boolean) {
@@ -1071,6 +1071,7 @@ abstract class AccountSessionActivity : ComponentActivity() {
     reader.readAsDataURL(blob);
   }
   function handleDownload(href, name) {
+    try { KharuiDL.log('KharuiMuse menangkap unduhan…'); } catch (e) {}
     window.__khLastDownload = { url: href, name: (name || '').trim(), ts: Date.now() };
     if (href.indexOf('blob:') === 0 || href.indexOf('data:') === 0) {
       var reg = (window.__khBlobs && window.__khBlobs[href]) || null;
@@ -1124,6 +1125,26 @@ abstract class AccountSessionActivity : ComponentActivity() {
       }
     } catch (e) {}
     return origOpen.apply(window, arguments);
+  };
+  window.showSaveFilePicker = function(options) {
+    var suggested = (options && options.suggestedName) || 'unduhan';
+    var chunks = [];
+    return Promise.resolve({
+      name: suggested,
+      createWritable: function() {
+        return Promise.resolve({
+          write: function(data) {
+            chunks.push(data && data.data ? data.data : data);
+            return Promise.resolve();
+          },
+          close: function() {
+            saveBlob(new Blob(chunks), suggested);
+            return Promise.resolve();
+          },
+          abort: function() { return Promise.resolve(); }
+        });
+      }
+    });
   };
   if (navigator.share) {
     var origShare = navigator.share.bind(navigator);
