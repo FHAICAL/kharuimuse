@@ -5,10 +5,13 @@ import android.app.Activity
 import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.webkit.WebView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -111,6 +114,7 @@ import id.kharui.musemulti.presentation.navigation.isSubRoute
 import id.kharui.musemulti.presentation.navigation.titleForRoute
 import id.kharui.musemulti.presentation.session.AccountEmail
 import id.kharui.musemulti.presentation.session.PrivacyIsolation
+import id.kharui.musemulti.presentation.session.download.RecentDownloadsStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -198,6 +202,60 @@ fun ManagerRoot(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     fun message(text: String) = viewModel.showMessage(text)
+
+    fun testSaveDownload() {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val name = "KharuiMuse-tes-unduhan.txt"
+                    val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/KharuiMuse/Dokumen"
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                        put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                        if (Build.VERSION.SDK_INT >= 29) {
+                            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                            put(MediaStore.MediaColumns.IS_PENDING, 1)
+                        }
+                    }
+                    val collection = if (Build.VERSION.SDK_INT >= 29) {
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                    } else {
+                        MediaStore.Files.getContentUri("external")
+                    }
+                    val uri = context.contentResolver.insert(collection, values)
+                        ?: error("MediaStore menolak file tes")
+                    try {
+                        context.contentResolver.openOutputStream(uri)?.use {
+                            it.write("Tes penyimpanan KharuiMuse\n".toByteArray())
+                        } ?: error("Tidak bisa menulis file tes")
+                        if (Build.VERSION.SDK_INT >= 29) {
+                            values.clear()
+                            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                            check(context.contentResolver.update(uri, values, null, null) > 0) {
+                                "Tidak bisa menyelesaikan file tes"
+                            }
+                        }
+                    } catch (e: Exception) {
+                        context.contentResolver.delete(uri, null, null)
+                        throw e
+                    }
+                    container.recentDownloadsStore.record(
+                        RecentDownloadsStore.RecentDownload(
+                            fileName = name,
+                            location = "Download/KharuiMuse/Dokumen",
+                            uri = uri.toString(),
+                            mime = "text/plain",
+                            atMs = System.currentTimeMillis(),
+                            slot = 0,
+                        ),
+                    )
+                    "File tes tersimpan di Download/KharuiMuse/Dokumen/$name"
+                }
+            }
+            refresh()
+            message(result.getOrElse { "Tes simpan gagal: ${it.message ?: "kesalahan tidak dikenal"}" })
+        }
+    }
 
     fun navigateTopLevel(destination: BottomDestination) {
         if (destination == BottomDestination.DOWNLOADS) refresh()
@@ -1016,6 +1074,7 @@ fun ManagerRoot(
                             refresh()
                             message("Riwayat unduhan dibersihkan.")
                         },
+                        onTestSave = { testSaveDownload() },
                     )
                 }
                 composable(Routes.SETTINGS) {

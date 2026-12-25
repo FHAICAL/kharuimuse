@@ -123,6 +123,11 @@ abstract class AccountSessionActivity : ComponentActivity() {
                     shareLatestDownload()
                 }
             },
+            onDownloadRequest = { url, filename ->
+                val disposition = filename?.takeIf { it.isNotBlank() }
+                    ?.let { "attachment; filename=\"$it\"" }
+                handleDownload(url, webView?.settings?.userAgentString, disposition, null)
+            },
         )
 
         val wipe = container.registryDataSource.hasWipeFlag(slot)
@@ -1063,6 +1068,31 @@ abstract class AccountSessionActivity : ComponentActivity() {
       var href = a.href || '';
       if (dl !== null || href.indexOf('blob:') === 0 || href.indexOf('data:') === 0) {
         window.__khLastDownload = { url: href, name: (dl || '').trim(), ts: Date.now() };
+        // WebView tidak selalu memanggil DownloadListener untuk tautan
+        // download/blob dari aplikasi web modern. Ambil alih kliknya dan
+        // kirim langsung ke downloader KharuiMuse agar file benar-benar
+        // tersimpan, bukan hanya memunculkan pesan dari halaman web.
+        ev.preventDefault();
+        ev.stopPropagation();
+        var name = (dl || '').trim();
+        if (href.indexOf('blob:') === 0 || href.indexOf('data:') === 0) {
+          var finish = function(b) {
+            var reader = new FileReader();
+            reader.onload = function() {
+              var dataUrl = reader.result;
+              var b64 = dataUrl.substring(dataUrl.indexOf(',') + 1);
+              KharuiDL.save(name || 'unduhan', b.type || '', b64);
+            };
+            reader.onerror = function() { KharuiDL.fail('Gagal membaca blob'); };
+            reader.readAsDataURL(b);
+          };
+          var reg = (window.__khBlobs && window.__khBlobs[href]) || null;
+          if (reg) finish(reg);
+          else fetch(href).then(function(r) { return r.blob(); }).then(finish)
+            .catch(function(e) { KharuiDL.fail('' + e); });
+        } else {
+          KharuiDL.requestDownload(href, name);
+        }
       }
     } catch (e) {}
   }, true);

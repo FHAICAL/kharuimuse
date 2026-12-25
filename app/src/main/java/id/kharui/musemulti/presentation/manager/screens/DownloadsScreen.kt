@@ -53,6 +53,7 @@ internal fun DownloadsScreen(
     onOpen: (RecentDownloadsStore.RecentDownload) -> Unit,
     onShare: (RecentDownloadsStore.RecentDownload) -> Unit,
     onClear: () -> Unit,
+    onTestSave: () -> Unit,
 ) {
     var confirmClear by remember { mutableStateOf(false) }
     LazyColumn(
@@ -82,6 +83,11 @@ internal fun DownloadsScreen(
                         Text("Bersihkan")
                     }
                 }
+            }
+        }
+        item {
+            TextButton(onClick = onTestSave, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Tes simpan file")
             }
         }
         item {

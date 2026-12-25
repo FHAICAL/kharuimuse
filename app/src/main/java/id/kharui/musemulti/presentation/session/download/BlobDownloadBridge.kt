@@ -27,6 +27,7 @@ class BlobDownloadBridge(
     private val slot: Int,
     private val canDownload: () -> Boolean,
     private val onResult: (message: String) -> Unit,
+    private val onDownloadRequest: (url: String, filename: String?) -> Unit = { _, _ -> },
 ) {
     private val appContext: Context = context.applicationContext
     private val scope = CoroutineScope(Dispatchers.IO)
@@ -59,6 +60,15 @@ class BlobDownloadBridge(
                 "Unduhan gagal: ${e.message ?: "kesalahan tidak dikenal"}"
             }
             withContext(Dispatchers.Main) { onResult(message) }
+        }
+    }
+
+    @JavascriptInterface
+    fun requestDownload(url: String?, filename: String?) {
+        val target = url?.trim().orEmpty()
+        if (target.isEmpty()) return
+        scope.launch {
+            withContext(Dispatchers.Main) { onDownloadRequest(target, filename) }
         }
     }
 
