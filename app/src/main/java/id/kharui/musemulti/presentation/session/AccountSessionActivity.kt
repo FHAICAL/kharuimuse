@@ -1061,6 +1061,7 @@ abstract class AccountSessionActivity : ComponentActivity() {
     return origRevoke(u);
   };
   function saveBlob(blob, name) {
+    try { KharuiDL.log('Menyimpan ' + (name || 'unduhan') + ' (' + Math.round(blob.size/1024) + ' KB)…'); } catch (e) {}
     var reader = new FileReader();
     reader.onload = function() {
       var dataUrl = reader.result;
@@ -1071,7 +1072,7 @@ abstract class AccountSessionActivity : ComponentActivity() {
     reader.readAsDataURL(blob);
   }
   function handleDownload(href, name) {
-    try { KharuiDL.log('KharuiMuse menangkap unduhan…'); } catch (e) {}
+    try { KharuiDL.log('KharuiMuse menangkap unduhan (' + href.split(':')[0] + ')…'); } catch (e) {}
     window.__khLastDownload = { url: href, name: (name || '').trim(), ts: Date.now() };
     if (href.indexOf('blob:') === 0 || href.indexOf('data:') === 0) {
       var reg = (window.__khBlobs && window.__khBlobs[href]) || null;

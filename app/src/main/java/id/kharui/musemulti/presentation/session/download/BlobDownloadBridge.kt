@@ -98,54 +98,46 @@ class BlobDownloadBridge(
         val mime = mimeType?.substringBefore(';')?.trim()?.lowercase()
         val subfolder = DownloadNames.subfolderFor(name, mime)
         if (Build.VERSION.SDK_INT >= 29) {
-            val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
-            val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/KharuiMuse/$subfolder"
-            val location = "Download/KharuiMuse/$subfolder"
-            val unique = DownloadNames.uniqueName(name) { candidate ->
-                appContext.contentResolver.query(
-                    collection,
-                    arrayOf(MediaStore.MediaColumns._ID),
-                    "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND " +
-                        "${MediaStore.MediaColumns.RELATIVE_PATH} IN (?, ?)",
-                    arrayOf(candidate, relativePath, "$relativePath/"),
-                    null,
-                )?.use { it.moveToFirst() } == true
+            val specific = when {
+                mime?.startsWith("image/") == true -> Triple(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    "${Environment.DIRECTORY_PICTURES}/KharuiMuse",
+                    "Pictures/KharuiMuse",
+                )
+                mime?.startsWith("video/") == true -> Triple(
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                    "${Environment.DIRECTORY_MOVIES}/KharuiMuse",
+                    "Movies/KharuiMuse",
+                )
+                mime?.startsWith("audio/") == true -> Triple(
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                    "${Environment.DIRECTORY_MUSIC}/KharuiMuse",
+                    "Music/KharuiMuse",
+                )
+                else -> null
             }
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, unique)
-                put(MediaStore.MediaColumns.MIME_TYPE, mime ?: "application/octet-stream")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            val targets = listOfNotNull(
+                Triple(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    "${Environment.DIRECTORY_DOWNLOADS}/KharuiMuse/$subfolder",
+                    "Download/KharuiMuse/$subfolder",
+                ),
+                specific,
+                Triple(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    "${Environment.DIRECTORY_DOWNLOADS}/KharuiMuse",
+                    "Download/KharuiMuse",
+                ),
+            ).distinctBy { it.second }
+            var lastError: Exception? = null
+            for ((collection, relativePath, location) in targets) {
+                try {
+                    return saveToTarget(name, mime, bytes, collection, relativePath, location)
+                } catch (e: Exception) {
+                    lastError = e
+                }
             }
-            val resolver = appContext.contentResolver
-            val uri = resolver.insert(collection, values)
-                ?: throw IllegalStateException("MediaStore menolak file")
-            try {
-                resolver.openOutputStream(uri)?.use { it.write(bytes) }
-                    ?: throw IllegalStateException("Tidak bisa membuka output file")
-                values.clear()
-                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-                val updated = resolver.update(uri, values, null, null)
-                if (updated <= 0) {
-                    throw IllegalStateException("Tidak bisa menyelesaikan penyimpanan file")
-                }
-                val visibleName = resolver.query(
-                    uri,
-                    arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE),
-                    null,
-                    null,
-                    null,
-                )?.use { cursor ->
-                    if (cursor.moveToFirst()) cursor.getString(0) else null
-                }
-                if (visibleName.isNullOrBlank()) {
-                    throw IllegalStateException("File tersimpan tetapi tidak terbaca dari penyimpanan")
-                }
-                return Triple(visibleName, uri, location)
-            } catch (e: Exception) {
-                resolver.delete(uri, null, null)
-                throw e
-            }
+            throw lastError ?: IllegalStateException("MediaStore menolak file")
         }
         if (!hasLegacyStoragePermission()) {
             throw SecurityException("Izin penyimpanan belum diberikan, coba lagi setelah mengizinkan")
@@ -158,4 +150,60 @@ class BlobDownloadBridge(
         FileOutputStream(file).use { it.write(bytes) }
         return Triple(unique, Uri.fromFile(file), "Download/KharuiMuse/$subfolder")
     }
+
+    private fun saveToTarget(
+        name: String,
+        mime: String?,
+        bytes: ByteArray,
+        collection: Uri,
+        relativePath: String,
+        location: String,
+    ): Triple<String, Uri, String> {
+        val unique = DownloadNames.uniqueName(name) { candidate ->
+            appContext.contentResolver.query(
+                collection,
+                arrayOf(MediaStore.MediaColumns._ID),
+                "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND " +
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} IN (?, ?)",
+                arrayOf(candidate, relativePath, "$relativePath/"),
+                null,
+            )?.use { it.moveToFirst() } == true
+        }
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, unique)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime ?: "application/octet-stream")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val resolver = appContext.contentResolver
+        val uri = resolver.insert(collection, values)
+            ?: throw IllegalStateException("MediaStore menolak file di $location")
+        try {
+            resolver.openOutputStream(uri)?.use { it.write(bytes) }
+                ?: throw IllegalStateException("Tidak bisa membuka output file")
+            values.clear()
+            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+            val updated = resolver.update(uri, values, null, null)
+            if (updated <= 0) {
+                throw IllegalStateException("Tidak bisa menyelesaikan penyimpanan file")
+            }
+            val visibleName = resolver.query(
+                uri,
+                arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+            if (visibleName.isNullOrBlank()) {
+                throw IllegalStateException("File tersimpan tetapi tidak terbaca dari penyimpanan")
+            }
+            return Triple(visibleName, uri, location)
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            throw e
+        }
+    }
+
 }
