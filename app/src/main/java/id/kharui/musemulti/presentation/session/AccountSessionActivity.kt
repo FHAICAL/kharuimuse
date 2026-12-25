@@ -85,6 +85,9 @@ abstract class AccountSessionActivity : ComponentActivity() {
     @Volatile private var pageLoadedOnce: Boolean = false
     @Volatile private var reloadWhenUnblocked: Boolean = false
     @Volatile private var shareNextDownload: Boolean = false
+    // Host halaman terakhir, diperbarui di thread UI. Bridge JS berjalan di
+    // thread lain dan tidak boleh membaca webView.url langsung.
+    @Volatile private var currentPageHost: String? = "muse.ai"
     private var sleepRequested: Boolean = false
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingPermissionRequest: PermissionRequest? = null
@@ -115,7 +118,7 @@ abstract class AccountSessionActivity : ComponentActivity() {
         blobBridge = BlobDownloadBridge(
             context = this,
             slot = slot,
-            canDownload = { unlocked && !routeState.blocked && AccountEmail.isMuseHost(hostOf(webView?.url)) },
+            canDownload = { unlocked && !routeState.blocked && AccountEmail.isMuseHost(currentPageHost) },
             onResult = { message ->
                 Toast.makeText(this, message, Toast.LENGTH_LONG).show()
                 if (shareNextDownload && message.startsWith("Unduhan selesai")) {
@@ -528,6 +531,7 @@ abstract class AccountSessionActivity : ComponentActivity() {
 
         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             super.onPageStarted(view, url, favicon)
+            currentPageHost = hostOf(url)
             if (!canLoad()) {
                 view?.stopLoading()
                 return
@@ -540,6 +544,7 @@ abstract class AccountSessionActivity : ComponentActivity() {
 
         override fun onPageFinished(view: WebView?, url: String?) {
             super.onPageFinished(view, url)
+            currentPageHost = hostOf(url)
             if (view == null || !canLoad()) return
             pageLoadedOnce = true
             CookieManager.getInstance().flush()
