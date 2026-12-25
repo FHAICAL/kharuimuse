@@ -34,12 +34,12 @@ import javax.net.ssl.SSLException
  *   pernah diturunkan dari https ke http, agar cookie sesi tidak bocor ke
  *   host lain lewat redirect. Cookie dan query URL tidak pernah dicatat ke
  *   log maupun pesan error.
- * - Penyimpanan API 29+: MediaStore dengan RELATIVE_PATH + IS_PENDING —
- *   gambar ke `Pictures/KharuiMuse`, video ke `Movies/KharuiMuse`, audio ke
- *   `Music/KharuiMuse`, selain itu `Downloads/KharuiMuse`. Nama dibuat unik
+ * - Penyimpanan API 29+: MediaStore Downloads dengan RELATIVE_PATH +
+ *   IS_PENDING, semuanya di satu folder `Download/KharuiMuse` dengan
+ *   subfolder Gambar/Video/Audio/Dokumen/Lainnya. Nama dibuat unik
  *   berdasarkan query MediaStore; nama aktual hasil insert (MediaStore bisa
  *   mengganti nama bila bentrok) yang dilaporkan.
- * - API 26–28: folder publik `Downloads/KharuiMuse` (butuh izin
+ * - API 26–28: folder publik `Download/KharuiMuse/<subfolder>` (butuh izin
  *   WRITE_EXTERNAL_STORAGE yang dideklarasikan maxSdkVersion 28).
  * - Output parsial selalu dihapus bila unduhan gagal atau dibatalkan.
  * - [download] bersifat blocking; panggil dari thread latar (mis.
@@ -377,22 +377,11 @@ object InAppDownloader {
 
     private class MediaTarget(val collection: Uri, val relativePath: String)
 
-    private fun mediaTargetFor(mime: String?): MediaTarget = when {
-        mime?.startsWith("image/") == true -> MediaTarget(
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            "${Environment.DIRECTORY_PICTURES}/$SUBFOLDER",
-        )
-        mime?.startsWith("video/") == true -> MediaTarget(
-            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-            "${Environment.DIRECTORY_MOVIES}/$SUBFOLDER",
-        )
-        mime?.startsWith("audio/") == true -> MediaTarget(
-            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-            "${Environment.DIRECTORY_MUSIC}/$SUBFOLDER",
-        )
-        else -> MediaTarget(
+    private fun mediaTargetFor(mime: String?, displayName: String): MediaTarget {
+        val subfolder = DownloadNames.subfolderFor(displayName, mime)
+        return MediaTarget(
             MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-            "${Environment.DIRECTORY_DOWNLOADS}/$SUBFOLDER",
+            "${Environment.DIRECTORY_DOWNLOADS}/$SUBFOLDER/$subfolder",
         )
     }
 
@@ -401,7 +390,7 @@ object InAppDownloader {
         displayName: String,
         mime: String?,
     ): PendingOutput {
-        val target = mediaTargetFor(mime)
+        val target = mediaTargetFor(mime, displayName)
         insertIntoCollection(context, target, displayName, mime)?.let { return it }
 
         // Koleksi media tertentu bisa menolak tipe tertentu (mis. SVG);
@@ -516,7 +505,8 @@ object InAppDownloader {
         }
         val downloadsDir =
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        val dir = File(downloadsDir, SUBFOLDER)
+        val subfolder = DownloadNames.subfolderFor(displayName, mime)
+        val dir = File(File(downloadsDir, SUBFOLDER), subfolder)
         if (!dir.exists() && !dir.mkdirs()) {
             throw DownloadException("Tidak bisa membuat folder unduhan di penyimpanan.")
         }
@@ -547,7 +537,7 @@ object InAppDownloader {
 
         return PendingOutput(
             uri = Uri.fromFile(targetFile),
-            location = "${Environment.DIRECTORY_DOWNLOADS}/$SUBFOLDER",
+            location = "${Environment.DIRECTORY_DOWNLOADS}/$SUBFOLDER/$subfolder",
             stream = stream,
             finalize = {
                 MediaScannerConnection.scanFile(

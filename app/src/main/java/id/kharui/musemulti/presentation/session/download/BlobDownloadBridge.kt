@@ -79,41 +79,24 @@ class BlobDownloadBridge(
 
     private fun saveToMediaStore(name: String, mimeType: String?, bytes: ByteArray): Triple<String, Uri, String> {
         val mime = mimeType?.substringBefore(';')?.trim()?.lowercase()
+        val subfolder = DownloadNames.subfolderFor(name, mime)
         if (Build.VERSION.SDK_INT >= 29) {
-            val (collection, relativePath, location) = when {
-                mime?.startsWith("image/") == true -> Triple(
-                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                    "${Environment.DIRECTORY_PICTURES}/KharuiMuse",
-                    "Pictures/KharuiMuse",
-                )
-                mime?.startsWith("video/") == true -> Triple(
-                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                    "${Environment.DIRECTORY_MOVIES}/KharuiMuse",
-                    "Movies/KharuiMuse",
-                )
-                mime?.startsWith("audio/") == true -> Triple(
-                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                    "${Environment.DIRECTORY_MUSIC}/KharuiMuse",
-                    "Music/KharuiMuse",
-                )
-                else -> Triple(
-                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                    "${Environment.DIRECTORY_DOWNLOADS}/KharuiMuse",
-                    "Downloads/KharuiMuse",
-                )
-            }
+            val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/KharuiMuse/$subfolder"
+            val location = "Download/KharuiMuse/$subfolder"
             val unique = DownloadNames.uniqueName(name) { candidate ->
                 appContext.contentResolver.query(
                     collection,
                     arrayOf(MediaStore.MediaColumns._ID),
-                    "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?",
-                    arrayOf(candidate, "$relativePath/"),
+                    "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND " +
+                        "${MediaStore.MediaColumns.RELATIVE_PATH} IN (?, ?)",
+                    arrayOf(candidate, relativePath, "$relativePath/"),
                     null,
                 )?.use { it.moveToFirst() } == true
             }
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, unique)
-                if (!mime.isNullOrEmpty()) put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime ?: "application/octet-stream")
                 put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
@@ -125,22 +108,37 @@ class BlobDownloadBridge(
                     ?: throw IllegalStateException("Tidak bisa membuka output file")
                 values.clear()
                 values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
+                val updated = resolver.update(uri, values, null, null)
+                if (updated <= 0) {
+                    throw IllegalStateException("Tidak bisa menyelesaikan penyimpanan file")
+                }
+                val visibleName = resolver.query(
+                    uri,
+                    arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                }
+                if (visibleName.isNullOrBlank()) {
+                    throw IllegalStateException("File tersimpan tetapi tidak terbaca dari penyimpanan")
+                }
+                return Triple(visibleName, uri, location)
             } catch (e: Exception) {
                 resolver.delete(uri, null, null)
                 throw e
             }
-            return Triple(unique, uri, location)
         }
         if (!hasLegacyStoragePermission()) {
             throw SecurityException("Izin penyimpanan belum diberikan, coba lagi setelah mengizinkan")
         }
         @Suppress("DEPRECATION")
         val base = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        val dir = File(base, "KharuiMuse").apply { mkdirs() }
+        val dir = File(File(base, "KharuiMuse"), subfolder).apply { mkdirs() }
         val unique = DownloadNames.uniqueName(name) { File(dir, it).exists() }
         val file = File(dir, unique)
         FileOutputStream(file).use { it.write(bytes) }
-        return Triple(unique, Uri.fromFile(file), "Downloads/KharuiMuse")
+        return Triple(unique, Uri.fromFile(file), "Download/KharuiMuse/$subfolder")
     }
 }

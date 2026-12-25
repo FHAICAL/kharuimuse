@@ -160,6 +160,23 @@ object DownloadNames {
     }
 
     /**
+     * Subfolder di dalam Download/KharuiMuse berdasarkan MIME, dengan
+     * ekstensi nama file sebagai cadangan bila MIME generik/kosong.
+     */
+    fun subfolderFor(fileName: String, mimeType: String?): String {
+        val mime = mimeType?.substringBefore(';')?.trim()?.lowercase()
+        val extension = extensionOf(fileName)?.lowercase()
+        return when {
+            mime?.startsWith("image/") == true || extension in IMAGE_EXTENSIONS -> "Gambar"
+            mime?.startsWith("video/") == true || extension in VIDEO_EXTENSIONS -> "Video"
+            mime?.startsWith("audio/") == true || extension in AUDIO_EXTENSIONS -> "Audio"
+            mime in DOCUMENT_MIMES || mime?.startsWith("text/") == true ||
+                extension in DOCUMENT_EXTENSIONS -> "Dokumen"
+            else -> "Lainnya"
+        }
+    }
+
+    /**
      * Mengembalikan [name] bila belum dipakai menurut [exists], atau varian
      * `nama (1).ext`, `nama (2).ext`, dan seterusnya. [name] diasumsikan
      * sudah bersih (hasil [fileName]/[sanitize]).
@@ -298,6 +315,33 @@ object DownloadNames {
             name.take(MAX_NAME_LENGTH).trimEnd(' ', '.')
         }
     }
+
+    private val IMAGE_EXTENSIONS = setOf(
+        "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif", "heic", "heif", "tif", "tiff", "ico",
+    )
+    private val VIDEO_EXTENSIONS = setOf(
+        "mp4", "webm", "mkv", "mov", "avi", "3gp", "m4v", "mpg", "mpeg", "ogv",
+    )
+    private val AUDIO_EXTENSIONS = setOf(
+        "mp3", "wav", "ogg", "m4a", "aac", "flac", "opus", "mid", "midi", "amr",
+    )
+    private val DOCUMENT_EXTENSIONS = setOf(
+        "pdf", "txt", "md", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+        "odt", "ods", "odp", "csv", "rtf", "epub", "mobi", "html", "htm", "json", "xml",
+    )
+    private val DOCUMENT_MIMES = setOf(
+        "application/pdf", "application/rtf", "application/msword",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.ms-excel",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/vnd.ms-powerpoint",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "application/vnd.oasis.opendocument.text",
+        "application/vnd.oasis.opendocument.spreadsheet",
+        "application/vnd.oasis.opendocument.presentation",
+        "application/epub+zip", "application/x-mobipocket-ebook",
+        "application/json", "application/xml",
+    )
 
     /** Ekstensi dikenal tambahan untuk deteksi nama yang hanya berupa ekstensi. */
     private val EXTRA_KNOWN_EXTENSIONS = setOf(

@@ -86,8 +86,8 @@ internal fun DownloadsScreen(
         }
         item {
             Text(
-                "Lokasi simpan: file umum di Download/KharuiMuse, gambar di Pictures/KharuiMuse, " +
-                    "video di Movies/KharuiMuse, dan audio di Music/KharuiMuse.",
+                "Semua unduhan tersimpan di Download/KharuiMuse, dipisah ke subfolder " +
+                    "Gambar, Video, Audio, Dokumen, dan Lainnya.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

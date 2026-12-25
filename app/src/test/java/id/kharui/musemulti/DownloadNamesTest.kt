@@ -295,4 +295,13 @@ class DownloadNamesTest {
             DownloadNames.uniqueName("arsip.tar.gz") { it in existing },
         )
     }
+
+    @Test
+    fun `subfolderFor mengelompokkan berdasarkan MIME dan ekstensi`() {
+        assertEquals("Gambar", DownloadNames.subfolderFor("foto.bin", "image/png"))
+        assertEquals("Video", DownloadNames.subfolderFor("klip.mp4", "application/octet-stream"))
+        assertEquals("Audio", DownloadNames.subfolderFor("lagu", "audio/mpeg"))
+        assertEquals("Dokumen", DownloadNames.subfolderFor("laporan.pdf", null))
+        assertEquals("Lainnya", DownloadNames.subfolderFor("arsip.zip", "application/zip"))
+    }
 }
