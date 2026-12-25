@@ -1060,42 +1060,85 @@ abstract class AccountSessionActivity : ComponentActivity() {
     if (window.__khBlobs && window.__khBlobs[u]) return;
     return origRevoke(u);
   };
+  function saveBlob(blob, name) {
+    var reader = new FileReader();
+    reader.onload = function() {
+      var dataUrl = reader.result;
+      var b64 = dataUrl.substring(dataUrl.indexOf(',') + 1);
+      KharuiDL.save(name || 'unduhan', blob.type || '', b64);
+    };
+    reader.onerror = function() { KharuiDL.fail('Gagal membaca blob'); };
+    reader.readAsDataURL(blob);
+  }
+  function handleDownload(href, name) {
+    window.__khLastDownload = { url: href, name: (name || '').trim(), ts: Date.now() };
+    if (href.indexOf('blob:') === 0 || href.indexOf('data:') === 0) {
+      var reg = (window.__khBlobs && window.__khBlobs[href]) || null;
+      if (reg) saveBlob(reg, name);
+      else fetch(href).then(function(r) { return r.blob(); })
+        .then(function(b) { saveBlob(b, name); })
+        .catch(function(e) { KharuiDL.fail('' + e); });
+    } else {
+      KharuiDL.requestDownload(href, name || '');
+    }
+  }
+  function isDownload(href, dl) {
+    return dl !== null || href.indexOf('blob:') === 0 || href.indexOf('data:') === 0;
+  }
   document.addEventListener('click', function(ev) {
     try {
       var a = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
       if (!a) return;
       var dl = a.getAttribute('download');
       var href = a.href || '';
-      if (dl !== null || href.indexOf('blob:') === 0 || href.indexOf('data:') === 0) {
-        window.__khLastDownload = { url: href, name: (dl || '').trim(), ts: Date.now() };
-        // WebView tidak selalu memanggil DownloadListener untuk tautan
-        // download/blob dari aplikasi web modern. Ambil alih kliknya dan
-        // kirim langsung ke downloader KharuiMuse agar file benar-benar
-        // tersimpan, bukan hanya memunculkan pesan dari halaman web.
+      if (isDownload(href, dl)) {
         ev.preventDefault();
         ev.stopPropagation();
-        var name = (dl || '').trim();
-        if (href.indexOf('blob:') === 0 || href.indexOf('data:') === 0) {
-          var finish = function(b) {
-            var reader = new FileReader();
-            reader.onload = function() {
-              var dataUrl = reader.result;
-              var b64 = dataUrl.substring(dataUrl.indexOf(',') + 1);
-              KharuiDL.save(name || 'unduhan', b.type || '', b64);
-            };
-            reader.onerror = function() { KharuiDL.fail('Gagal membaca blob'); };
-            reader.readAsDataURL(b);
-          };
-          var reg = (window.__khBlobs && window.__khBlobs[href]) || null;
-          if (reg) finish(reg);
-          else fetch(href).then(function(r) { return r.blob(); }).then(finish)
-            .catch(function(e) { KharuiDL.fail('' + e); });
-        } else {
-          KharuiDL.requestDownload(href, name);
-        }
+        handleDownload(href, (dl || '').trim());
       }
     } catch (e) {}
   }, true);
+  // Banyak aplikasi web membuat <a download> sementara yang tidak pernah
+  // ditempel ke dokumen lalu memanggil a.click(). Klik seperti itu tidak
+  // sampai ke listener dokumen dan tidak memicu DownloadListener WebView,
+  // jadi cegat langsung di prototipe anchor.
+  var origAnchorClick = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function() {
+    try {
+      var dl = this.getAttribute('download');
+      var href = this.href || '';
+      if (isDownload(href, dl)) {
+        handleDownload(href, (dl || '').trim());
+        return;
+      }
+    } catch (e) {}
+    return origAnchorClick.call(this);
+  };
+  var origOpen = window.open;
+  window.open = function(url) {
+    try {
+      var href = url ? String(url) : '';
+      if (href.indexOf('blob:') === 0 || href.indexOf('data:') === 0) {
+        handleDownload(href, '');
+        return null;
+      }
+    } catch (e) {}
+    return origOpen.apply(window, arguments);
+  };
+  if (navigator.share) {
+    var origShare = navigator.share.bind(navigator);
+    navigator.share = function(data) {
+      try {
+        if (data && data.files && data.files.length) {
+          for (var i = 0; i < data.files.length; i++) {
+            saveBlob(data.files[i], data.files[i].name || 'unduhan');
+          }
+          return Promise.resolve();
+        }
+      } catch (e) {}
+      return origShare(data);
+    };
+  }
 })();
 """
         // Chrome sesi native memakai palet light yang sama dengan Compose.
