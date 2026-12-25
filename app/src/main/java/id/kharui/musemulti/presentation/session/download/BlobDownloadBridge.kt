@@ -54,7 +54,7 @@ class BlobDownloadBridge(
                     ),
                 )
                 AppNotifications.notifyDownload(appContext, saved.first, saved.second, mimeType)
-                "Unduhan selesai: ${saved.first}"
+                "Unduhan selesai: ${saved.first}\nTersimpan di ${saved.third}"
             } catch (e: Exception) {
                 "Unduhan gagal: ${e.message ?: "kesalahan tidak dikenal"}"
             }

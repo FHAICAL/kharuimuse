@@ -801,7 +801,7 @@ abstract class AccountSessionActivity : ComponentActivity() {
                 )
                 AppNotifications.notifyDownload(applicationContext, result.fileName, result.uri, result.mime)
                 handler.post {
-                    Toast.makeText(this, "Unduhan selesai: ${result.fileName}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "Unduhan selesai: ${result.fileName}\nTersimpan di ${result.location}", Toast.LENGTH_LONG).show()
                     if (shareAfter) shareUri(result.uri, result.mime)
                 }
             } catch (e: Exception) {

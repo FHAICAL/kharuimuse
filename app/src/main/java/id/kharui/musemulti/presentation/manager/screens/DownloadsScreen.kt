@@ -84,6 +84,14 @@ internal fun DownloadsScreen(
                 }
             }
         }
+        item {
+            Text(
+                "Lokasi simpan: file umum di Download/KharuiMuse, gambar di Pictures/KharuiMuse, " +
+                    "video di Movies/KharuiMuse, dan audio di Music/KharuiMuse.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         if (downloads.isEmpty()) {
             item {
                 Card(Modifier.fillMaxWidth()) {
